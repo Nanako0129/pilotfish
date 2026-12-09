@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source": {
     "path": "templates/claude-md.orchestration.md",
-    "sha256": "05cf7a3eeb3a2167e40fb8a5592d32731542d26585ac003d938010c5d65cbdb5"
+    "sha256": "4767068635c280057c1085fd9036244e9a7c5cf84dcafd5f5feeb086b85814dd"
   },
   "requirements": [
     {

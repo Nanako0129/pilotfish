@@ -2,6 +2,20 @@
 
 All notable changes to pilotfish. The installed version is stamped inside the policy block in `~/.claude/CLAUDE.md` (`<!-- pilotfish vX.Y.Z -->`); installs older than v1.1.0 carry no stamp.
 
+## v1.8.0 — 2026-12-09
+
+**Opt-in Swarm delegation track for the Antigravity CLI (#111).** [`plugin-agy`](plugin-agy/README.md) now ships a `/pilotfish-swarm` skill (`plugin-agy/skills/pilotfish-swarm/SKILL.md`) alongside its seven default `invoke_subagent` leaf subagents. On agy 1.5.27, custom agent frontmatter and `invoke_subagent` accept only four fixed model tiers (`inherit`, `flash_lite`, `flash`, `pro`) with no effort parameter, so a role could not target specific model IDs, efforts, or future Gemini models. The new skill authorizes `swarm` calls and discovers live models, display names, and quotas via `swarm{action:"models", all:true}` with no model IDs hardcoded in the policy or skill text.
+
+- Routine delegation stays on the seven `invoke_subagent` roles. [`plugin-agy/rules/AGENTS.md`](plugin-agy/rules/AGENTS.md) permits loading or suggesting `pilotfish-swarm` in three cases only: an explicit user request (`/pilotfish-swarm` or named/cross-model override), two-failure escalation past `invoke_subagent` tiers, or a weak main model (Hydrogen or Flash) needing an independent frontier review or security role. Ad-hoc swarms outside `pilotfish-swarm`, `self`, `research`, and workflows may not substitute for a pilotfish role.
+- [`plugin-agy/hooks/model-floor.sh`](plugin-agy/hooks/model-floor.sh) keeps the same Hydrogen/Flash trigger and JSON output shape, and now points to `pilotfish-swarm` alongside switching the main model.
+- Swarm workers follow star topology (`@coordinator` only, leaf constraint, no default `monitor` or `narrator`), embed each role's contract directly in the brief, use fresh `kill` + `add` for independent review passes, and allow in-place `swarm{action:"model"}` switching on waiting non-review workers. Trust-boundary limits are documented in [`plugin-agy/README.md`](plugin-agy/README.md): swarm workers inherit the coordinator's workspace tools without `sandbox` frontmatter, plugins, or MCP servers, so read-only and leaf rules rely on brief instructions and briefs are posted publicly on the board.
+
+`plugin-agy` is now `0.2.0`. Reinstall it from the updated checkout with `agy plugin install` to pick up the skill and policy. The Claude Code plugin and the legacy install behave as in v1.6.0 and v1.7.1; only the version stamp differs.
+
+Evidence is three live headless runs on agy 1.5.27 (2026-12-09), recorded in [`plugin-agy/README.md`](plugin-agy/README.md): on `gemini-4-hydrogen-low`, `model-floor.sh` fired and the main agent loaded `pilotfish-swarm`, queried live models, ran two fresh `pilotfish-plan-verifier` workers confirmed on `claude-opus-5-5-high`, killed both, and edited no files; on `gemini-4-hydrogen-low` asked to run `pilotfish-scout` on `gemini-4-carbon-low`, it ran `scout-app` on `gemini-4-carbon-low`, killed the worker, and returned exact `file:line` citations; on `gemini-4-neon-high` asked a one-file lookup, it answered directly with zero `swarm` and zero `invoke_subagent` calls.
+
+Not covered: interactive sessions, mid-flight `swarm{action:"model"}` upgrades on waiting workers, parallel `workspace: "branch"` swarm writers, probing swarm workers on Hydrogen/Flash or against MCP directly, Linux, Windows, and the Antigravity desktop app and IDE.
+
 ## v1.7.1 — 2026-11-24
 
 **The agy policy is brought back in line with the Claude Code policy (#109).** The policy in [`plugin-agy`](plugin-agy/README.md) is a hand rewrite of the orchestration template, and v1.7.0 shipped it without the v1.6.0 rule that every Plan opens by restating the intent. Three readings of the template's 37 rule units, its preamble and its `explore_then_plan` boundary against the agy text, two of them by fresh readers, found that omission and several dozen clauses that were dropped, looser or stricter than the original. The larger ones:

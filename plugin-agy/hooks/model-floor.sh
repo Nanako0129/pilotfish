@@ -14,6 +14,6 @@ case "$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]')" in
   *hydrogen*|*flash*)
     # Only the name is echoed into JSON: drop anything that could break the string.
     shown=$(printf '%s' "$model" | tr -cd 'A-Za-z0-9._/ ()-')
-    printf '{"injectSteps":[{"systemMessage":{"systemMessage":"pilotfish: this conversation runs on %s. If you are the main agent: the four review and security roles inherit this model, so a reviewer is no stronger than the executor it checks. Say so whenever you report a review verdict, or ask the user to switch to a frontier model. If you are a subagent, ignore this message."}}]}\n' "$shown" ;;
+    printf '{"injectSteps":[{"systemMessage":{"systemMessage":"pilotfish: this conversation runs on %s. If you are the main agent: on the default invoke_subagent path the four review and security roles inherit this model, so a reviewer is no stronger than the executor it checks. Either route review and security roles through the pilotfish-swarm skill on a frontier model, ask the user to switch to a frontier model, or say so whenever you report a review verdict. If you are a subagent, ignore this message."}}]}\n' "$shown" ;;
   *) printf '{}\n' ;;
 esac
