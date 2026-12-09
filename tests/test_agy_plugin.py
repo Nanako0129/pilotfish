@@ -20,6 +20,8 @@ ROUTING = {
     "pilotfish-security-reviewer": "inherit",
     "pilotfish-security-executor": "inherit",
 }
+SKILLS = {"pilotfish-swarm"}
+HARDCODED_MODEL_ID = re.compile(r"\b(?:gemini-\d|claude-(?:opus|sonnet|haiku))", re.I)
 # Names the agy 1.5.15 loader resolved in a live run. An alias next to its
 # canonical name (view_file + read_file) fails with "tool name conflict", and
 # manage_task is always granted, so neither belongs in a role file.
@@ -68,13 +70,37 @@ class AgyPluginTest(unittest.TestCase):
                 self.assertIn(LEAF, path.read_text(encoding="utf-8"))
 
     def test_policy_fits_the_rule_cap_and_names_only_real_roles(self) -> None:
-        policy = (PLUGIN / "rules" / "AGENTS.md").read_bytes()
-        self.assertLessEqual(len(policy), RULE_FILE_CAP)
+        policy_bytes = (PLUGIN / "rules" / "AGENTS.md").read_bytes()
+        self.assertLessEqual(len(policy_bytes), RULE_FILE_CAP)
+        policy_text = policy_bytes.decode("utf-8")
         pattern = r"pilotfish-[a-z]+(?:-[a-z]+)?"
-        self.assertEqual(set(re.findall(pattern, policy.decode("utf-8"))), set(ROUTING))
+        self.assertEqual(set(re.findall(pattern, policy_text)), set(ROUTING) | SKILLS)
+        self.assertIsNone(HARDCODED_MODEL_ID.search(policy_text))
         for path in (PLUGIN / "agents").glob("*.md"):
             body = path.read_text(encoding="utf-8")
             self.assertLessEqual(set(re.findall(pattern, body)), set(ROUTING), path.name)
+
+    def test_swarm_skill_covers_all_roles_and_avoids_hardcoded_models(self) -> None:
+        skill_dirs = {p.parent.name: p for p in (PLUGIN / "skills").glob("*/SKILL.md")}
+        self.assertEqual(set(skill_dirs), SKILLS)
+        skill_path = skill_dirs["pilotfish-swarm"]
+        raw = skill_path.read_bytes()
+        self.assertLessEqual(len(raw), RULE_FILE_CAP)
+        text = raw.decode("utf-8")
+        match = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S)
+        self.assertIsNotNone(match)
+        assert match is not None
+        header, body = match.group(1), match.group(2)
+        self.assertIn("name: pilotfish-swarm", header)
+        self.assertIn("description:", header)
+        self.assertLessEqual(len(body.encode("utf-8")), RULE_FILE_CAP)
+        self.assertIsNone(HARDCODED_MODEL_ID.search(text))
+        self.assertIn('swarm{action:"models", all:true}', text)
+        self.assertIn('swarm{action:"model"', text)
+        self.assertIn("@coordinator", text)
+        self.assertIn("read-only by", text.lower())
+        for role in ROUTING:
+            self.assertIn(f"`{role}`", text)
 
     def test_every_template_rule_has_a_parity_row_quoting_the_agy_policy(self) -> None:
         # The agy policy is a hand rewrite of the template, and v1.7.0 shipped
@@ -131,7 +157,9 @@ class AgyPluginTest(unittest.TestCase):
                 steps = json.loads(out).get("injectSteps", [])
                 self.assertEqual(bool(steps), warns)
                 if warns:
-                    self.assertIn(model, steps[0]["systemMessage"]["systemMessage"])
+                    msg = steps[0]["systemMessage"]["systemMessage"]
+                    self.assertIn(model, msg)
+                    self.assertIn("pilotfish-swarm", msg)
 
 if __name__ == "__main__":
     unittest.main()

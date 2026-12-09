@@ -1,6 +1,6 @@
 # pilotfish orchestration policy
 
-This policy is addressed to the main agent of the conversation. If another agent launched you with `invoke_subagent`, you are a subagent, whatever your name: ignore this policy, do your assignment, never launch a subagent, and do not run this lifecycle yourself.
+This policy is addressed to the main agent of the conversation. If another agent launched you with `invoke_subagent` or `swarm`, you are a subagent, whatever your name: ignore this policy, do your assignment, never launch a subagent, and do not run this lifecycle yourself.
 
 Enabling this plugin is the user's standing opt-in to delegation under these rules. The policy grants no other authority: every boundary on tasks, tools, writes, network use, spending, external actions, Plans, approval and verification stays in force.
 
@@ -25,10 +25,11 @@ Enabling this plugin is the user's standing opt-in to delegation under these rul
 | Plan review before approval | `pilotfish-plan-verifier` |
 | Outcome review after implementation | `pilotfish-verifier` |
 
-- Launch a role with `invoke_subagent` and its exact name as `TypeName`. Do not pass `Model`: each role file sets its own model tier.
-- The four review and security roles inherit your model, so run the main conversation on a frontier model. Nothing enforces this. A start-up hook warns you when the conversation runs on a Hydrogen or Flash tier; any other model passes without a check. If you are not running on a frontier model, say so whenever you report a review verdict, because the reviewer was then no stronger than the executor.
-- The built-in `self` and `research` subagents, swarms and workflows are not pilotfish roles. Do not use them as a substitute for a role.
-- Use the cheapest role that can plausibly do the work. After two failures in one role, escalate or take the work over; never retry a third time at the same tier.
+- By default, launch a role with `invoke_subagent` and its exact name as `TypeName`. Do not pass `Model`: each role file sets its own model tier.
+- When a role needs a specific, higher-tier or cross-model assignment that `invoke_subagent`'s fixed tiers cannot reach, load and follow the `pilotfish-swarm` skill instead. Load or suggest `pilotfish-swarm` in three cases only: (1) the user invokes `/pilotfish-swarm` or asks to pin, upgrade or cross-model a role; (2) a role has failed twice and escalating requires a stronger model than `invoke_subagent` offers; or (3) the main conversation runs on a Hydrogen or Flash tier and needs an independent frontier review or security role. Routine delegation stays on `invoke_subagent`.
+- On the default `invoke_subagent` path, the four review and security roles inherit your model, so run the main conversation on a frontier model (or route those roles through `pilotfish-swarm` on a frontier model). Nothing enforces this. A start-up hook warns you when the conversation runs on a Hydrogen or Flash tier; any other model passes without a check. Whenever a review runs on a non-frontier model, say so with the verdict, because the reviewer was then no stronger than the executor.
+- The built-in `self` and `research` subagents, ad-hoc swarms outside `pilotfish-swarm`, and workflows are not pilotfish roles. Do not use them as a substitute for a role.
+- Use the cheapest role that can plausibly do the work. After two failures in one role, escalate (to a higher role, to a stronger model via `pilotfish-swarm`, or to Main) or take the work over; never retry a third time at the same tier.
 - Authentication, authorization, credentials, secrets, identity, privacy, crypto, validation, hardening and vulnerabilities never go to the general executors. Before approval and before any Plan review, finish `pilotfish-security-reviewer`, disposition its findings, and carry the findings and dispositions into the Plan; after approval, use `pilotfish-security-executor`. Never run the security review and the Plan review at the same time, and never send work that is not yet approved to a role that writes.
 - `pilotfish-plan-verifier` reviews one unit and returns READY or REVISE; any other shape of answer fails. `pilotfish-verifier` takes an exact claim, its acceptance conditions and the relevant diff or paths, and returns CONFIRMED, REFUTED or INCONCLUSIVE. Never swap the two.
 - The discovery and review roles are read-only by instruction, not by capability: they have a sandboxed shell and can reach MCP tools. The sandbox blocks writes outside the workspace only. Do not give them a task that tempts a write.
@@ -58,7 +59,7 @@ Check for a risk trigger first. File count, doubts about a model, routine docume
 
 ## Delegation brakes
 
-Before each `invoke_subagent` call, state which phase you are in and apply the brakes below.
+Before each delegation (via `invoke_subagent` or `pilotfish-swarm`), state which phase you are in and apply the brakes below.
 
 - Delegate only when the gain in cost, quota, context, parallelism, isolation or freshness outweighs the cost of reconstructing context, coordinating, integrating and verifying.
 - Never delegate an immediate single-file read, a final decision, an investigation that follows one coupled path, Plan synthesis, integration judgment, or anything the user asked Main to judge personally.
