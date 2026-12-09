@@ -67,8 +67,8 @@ Choose the target `model` ID using these rules, in order:
   instruction only. Keep briefs free of secrets (every brief is posted publicly
   on the board) and do not send write-tempting tasks to a read-only worker.
 - **Workspaces**: Use `workspace: "inherit"` for read-only workers and for a
-  single writer. Use `workspace: "branch"` (or `"share"` if requested) when
-  parallel writers edit files concurrently, and merge or land verified changes
+  single writer. Use `workspace: "branch"` when parallel writers edit files
+  concurrently (matching `AGENTS.md`), and merge or land verified changes
   before calling `kill` (which permanently deletes isolated workspaces).
 
 ## 3. Write the worker brief
@@ -82,8 +82,10 @@ Write every brief in this order, with the task last:
 
 1. **Context**: Exact paths to read, established facts, and rationale.
 2. **Role & Constraints**: The leaf rule, the matching role constraints below,
-   no detached processes longer than 10 minutes, and the board reporting line
-   (`@coordinator [done] ...` or `@coordinator [blocked] ...`).
+   foreground command execution (never detach a process of any duration; hand
+   back any command that cannot finish within 10 minutes with its cwd, env, and
+   inputs), and the board reporting line (`@coordinator [done] ...` or
+   `@coordinator [blocked] ...`).
 3. **Done criteria**: Observable checks and exact output fields required.
 4. **Task**: One or two direct sentences.
 
@@ -95,7 +97,7 @@ Write every brief in this order, with the task last:
 | `pilotfish-mech-executor` | Fully specified repetition only. No scope expansion or redesign; stop with `[blocked]` if the spec is ambiguous or wrong. Verify named checks. | Files changed (one line each), verification commands and results, deferrals. |
 | `pilotfish-executor` | Scoped implementation with local design judgment; simplest complete change. Exercise tests/flow; escalate architecture forks with `[blocked]`. Hand back >10 min commands with cwd/env/inputs. | Outcome and verification evidence, decisions made and why, deferrals. |
 | `pilotfish-plan-verifier` | Read-only pre-approval Plan review on one stable unit ID (envelope or slice). Never edit, write a replacement Plan, or fix. Ignore P3/P4. | Bare `READY`, or `REVISE` with `Blocker`, `Evidence`, `Minimum revision`, and `Acceptance check` per P0-P2 blocker. |
-| `pilotfish-verifier` | Fresh-context post-implementation outcome verification on an exact claim and acceptance conditions. Run tests/flow; never edit, plan, fix, or mutate Git. | Exactly one verdict (`CONFIRMED`, `REFUTED`, or `INCONCLUSIVE`), plus per-finding `Priority`, `Confidence`, `Evidence`, `Expected`, `Actual`, `Recheck`. |
+| `pilotfish-verifier` | Fresh-context post-implementation outcome verification on an exact claim and acceptance conditions. Run tests/flow; never edit, plan, fix, or mutate Git. | Exactly one verdict: `CONFIRMED` (evidence evaluates every required acceptance condition and each is met or falls under the non-behavioral P3 exception), `REFUTED` (at least one reproducible P0-P2 blocker, winning over met or missing conditions), or `INCONCLUSIVE` (any required condition cannot be evaluated and no P0-P2 blocker reproduced). Include per-condition evidence and per-finding `Priority`, `Confidence`, `Evidence`, `Expected`, `Actual`, `Recheck`. |
 | `pilotfish-security-reviewer` | Read-only pre-approval security analysis. Never edit, write an implementation brief, or place secrets/private code in network queries. Separate confirmed findings from hypotheses. | Per finding: severity, `path:line`, assumptions, confirmed vs hypothesis, short verification step. |
 | `pilotfish-security-executor` | Approved security implementation only; stop with `[blocked]` if the brief lacks an approved contract. Keep regression checks for confirmed findings; never print or log secrets. | Outcome, security assumptions and decisions, items needing human security review. |
 
@@ -120,7 +122,7 @@ Write every brief in this order, with the task last:
      `pilotfish-verifier`, `pilotfish-security-reviewer`): never reuse a warm
      worker for a new independent pass. `kill` the finished worker and `add` a
      fresh one with a new name (such as `verifier-2`) on the chosen model.
-4. **Clean closeout**: Land or merge any `branch`/`share` workspace changes
+4. **Clean closeout**: Land or merge any `branch` workspace changes
    first, then call `swarm{action:"kill", name:"<worker>"}` for every finished
    worker so no idle workers are left behind. Summarize the result and the
    exact model ID(s) used for the user.
