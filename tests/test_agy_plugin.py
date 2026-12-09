@@ -101,6 +101,9 @@ class AgyPluginTest(unittest.TestCase):
         self.assertIn("read-only by", text.lower())
         for role in ROUTING:
             self.assertIn(f"`{role}`", text)
+            rel_link = f"../../agents/{role}.md"
+            self.assertIn(rel_link, text)
+            self.assertTrue((skill_path.parent / rel_link).resolve().is_file())
 
     def test_every_template_rule_has_a_parity_row_quoting_the_agy_policy(self) -> None:
         # The agy policy is a hand rewrite of the template, and v1.7.0 shipped

@@ -73,33 +73,44 @@ Choose the target `model` ID using these rules, in order:
 
 ## 3. Write the worker brief
 
-Because swarm workers do not load `plugin-agy/agents/pilotfish-*.md`, embed the
-role contract directly in `brief`. Name the worker after its role plus an
-optional short suffix (lowercase, up to 24 characters, e.g. `verifier`,
-`plan-verifier`, `executor-auth`, `scout-api`; never reuse a killed name).
+Because swarm workers do not load `plugin-agy/agents/pilotfish-*.md`, **read
+the matching role file under `../../agents/` (relative to this `SKILL.md`)
+before calling `swarm{action:"add"}`** and embed its `# Role`, `# Constraints`,
+and `# Output` sections verbatim into `brief` rather than paraphrasing them.
+This keeps `agents/pilotfish-*.md` as the single source of truth for every
+role's review criteria, redaction, evidence inspection, foreground/no-detach
+rules, and output format.
+
+Name the worker after its role plus an optional short suffix (lowercase, up to
+24 characters, e.g. `verifier`, `plan-verifier`, `executor-auth`, `scout-api`;
+never reuse a killed name).
 
 Write every brief in this order, with the task last:
 
 1. **Context**: Exact paths to read, established facts, and rationale.
-2. **Role & Constraints**: The leaf rule, the matching role constraints below,
-   foreground command execution (never detach a process of any duration; hand
-   back any command that cannot finish within 10 minutes with its cwd, env, and
-   inputs), and the board reporting line (`@coordinator [done] ...` or
-   `@coordinator [blocked] ...`).
-3. **Done criteria**: Observable checks and exact output fields required.
+2. **Role & Constraints**: Verbatim `# Role` and `# Constraints` from the
+   matching role file below, plus three swarm-specific rules:
+   - *"You are a leaf worker: do not call `swarm` to add helpers or delegate."*
+   - *"Run commands in the foreground and wait for them; never detach a process
+     of any duration (hand back any command exceeding 10 minutes with its cwd,
+     env, and inputs)."*
+   - *"Report only to `@coordinator` using `@coordinator [done] ...` or
+     `@coordinator [blocked] ...`."*
+3. **Done criteria**: Observable checks plus the verbatim `# Output` section
+   from the role file.
 4. **Task**: One or two direct sentences.
 
-### Role contracts to embed
+### Role files (single source of truth)
 
-| Role | Constraints | Required output |
+| Role | Source file to embed verbatim | Swarm-track handling |
 |---|---|---|
-| `pilotfish-scout` | Read-only reconnaissance. Never create, edit, move, or delete files, change Git state, or install anything. | Direct answer, `path:line` findings with one sentence each, and search commands covered if absent. |
-| `pilotfish-mech-executor` | Fully specified repetition only. No scope expansion or redesign; stop with `[blocked]` if the spec is ambiguous or wrong. Verify named checks. | Files changed (one line each), verification commands and results, deferrals. |
-| `pilotfish-executor` | Scoped implementation with local design judgment; simplest complete change. Exercise tests/flow; escalate architecture forks with `[blocked]`. Hand back >10 min commands with cwd/env/inputs. | Outcome and verification evidence, decisions made and why, deferrals. |
-| `pilotfish-plan-verifier` | Read-only pre-approval Plan review on one stable unit ID (envelope or slice). Never edit, delete, or move files, change Git state, install anything, write a replacement Plan, or fix. Ignore P3/P4. | Bare `READY`, or `REVISE` with `Blocker`, `Evidence`, `Minimum revision`, and `Acceptance check` per P0-P2 blocker. |
-| `pilotfish-verifier` | Fresh-context post-implementation outcome verification on an exact claim and acceptance conditions. Run tests/flow; never edit, plan, fix, delete or move tracked files, mutate Git, or install undeclared dependencies. | Exactly one verdict: `CONFIRMED` (evidence evaluates every required acceptance condition and each is met or falls under the non-behavioral P3 exception), `REFUTED` (at least one reproducible P0-P2 blocker, winning over met or missing conditions), or `INCONCLUSIVE` (any required condition cannot be evaluated and no P0-P2 blocker reproduced). Include per-condition evidence and per-finding `Priority`, `Confidence`, `Evidence`, `Expected`, `Actual`, `Recheck`. |
-| `pilotfish-security-reviewer` | Read-only pre-approval security analysis. Never edit, delete, or move files, change Git state, install anything, write an implementation brief, or place secrets, credentials, private code, or sensitive local data in search queries or network commands. Separate confirmed findings from hypotheses. | Per finding: severity, `path:line`, assumptions, confirmed vs hypothesis, short verification step. |
-| `pilotfish-security-executor` | Approved security implementation only; stop with `[blocked]` if the brief lacks an approved contract. Keep regression checks for confirmed findings; never weaken controls or print, log, or transmit secrets or credentials. | Outcome, security assumptions and decisions, items needing human security review. |
+| `pilotfish-scout` | [`pilotfish-scout.md`](../../agents/pilotfish-scout.md) | Read-only by instruction only; `workspace: "inherit"`. |
+| `pilotfish-mech-executor` | [`pilotfish-mech-executor.md`](../../agents/pilotfish-mech-executor.md) | `workspace: "inherit"` (single writer) or `"branch"` (parallel writers); eligible for in-place `swarm{action:"model"}`. |
+| `pilotfish-executor` | [`pilotfish-executor.md`](../../agents/pilotfish-executor.md) | `workspace: "inherit"` (single writer) or `"branch"` (parallel writers); eligible for in-place `swarm{action:"model"}`. |
+| `pilotfish-plan-verifier` | [`pilotfish-plan-verifier.md`](../../agents/pilotfish-plan-verifier.md) | Read-only by instruction only; `workspace: "inherit"`; fresh `kill` + `add` per pass (never reuse warm worker). |
+| `pilotfish-verifier` | [`pilotfish-verifier.md`](../../agents/pilotfish-verifier.md) | Read-only by instruction only; `workspace: "inherit"`; fresh `kill` + `add` per pass (never reuse warm worker). |
+| `pilotfish-security-reviewer` | [`pilotfish-security-reviewer.md`](../../agents/pilotfish-security-reviewer.md) | Read-only by instruction only; `workspace: "inherit"`; fresh `kill` + `add` per pass; keep secrets out of public briefs and network commands. |
+| `pilotfish-security-executor` | [`pilotfish-security-executor.md`](../../agents/pilotfish-security-executor.md) | Approved contract required; `workspace: "inherit"` (single writer) or `"branch"` (parallel writers); eligible for in-place `swarm{action:"model"}`. |
 
 ## 4. Run, escalate, and close out
 
