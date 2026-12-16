@@ -27,7 +27,7 @@ The policy is a hand rewrite of the Claude Code policy. [`docs/pi-parity.md`](do
 
 ## Install
 
-Requires pi and a checkout of this repository. No build step, no `npm install`: the package declares only `peerDependencies`, which pi provides.
+Requires pi 1.10.0 or later (the only version tested; earlier releases may lack `systemPromptOptions` or flags the child uses) and a checkout of this repository. No build step, no `npm install`: the package declares only `peerDependencies`, which pi provides.
 
 ```bash
 git clone https://github.com/Nanako0129/pilotfish.git

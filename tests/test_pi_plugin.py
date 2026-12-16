@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -43,6 +44,9 @@ catch (e) { console.log(JSON.stringify({ err: String(e.message) })); }
 
 def call(fn: str, *args):
     """Run an export of child-args.ts under node (24 strips the TS types natively)."""
+    if shutil.which("node") is None:
+        # Only the argv tests need node; the file and parity checks still run without it.
+        raise unittest.SkipTest("node not found: the plugin-pi argv tests need Node.js 24")
     proc = subprocess.run(
         ["node", "--input-type=module", "-e", RUNNER, CHILD_ARGS.as_uri()],
         input=json.dumps({"fn": fn, "args": list(args)}),
@@ -189,7 +193,6 @@ class PiPluginFilesTest(unittest.TestCase):
     def test_role_files_match_the_table(self) -> None:
         files = {p.stem: p for p in (PLUGIN / "agents").glob("*.md")}
         self.assertEqual(set(files), {f"pilotfish-{r}" for r in ROLES})
-        self.assertEqual(call("ROLE_TOOLS"), {"ok": EXPECTED_TOOLS})
         for role, tools in EXPECTED_TOOLS.items():
             with self.subTest(role=role):
                 path = files[f"pilotfish-{role}"]
@@ -198,6 +201,7 @@ class PiPluginFilesTest(unittest.TestCase):
                 self.assertEqual(meta["tools"].split(","), tools)
                 self.assertTrue(meta["description"])
                 self.assertIn(LEAF, path.read_text(encoding="utf-8"))
+        self.assertEqual(call("ROLE_TOOLS"), {"ok": EXPECTED_TOOLS})  # last: skipped without node
 
     def test_role_files_name_only_real_roles(self) -> None:
         pattern = r"pilotfish-[a-z]+(?:-[a-z]+)?"

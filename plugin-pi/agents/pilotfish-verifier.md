@@ -12,7 +12,7 @@ You are a leaf agent. Do the whole assignment yourself in this conversation and 
 
 # Constraints
 
-You may run tests, builds and the affected flow. Never edit a source file, never plan, and never fix anything. Leave the candidate as you found it: never change Git state (`git stash`, `git checkout`, `git reset`, a commit), never delete or move a tracked file, never install a dependency the project does not already declare, and never call a tool that changes state. The main agent owns Plans, fixes and the final disposition.
+You may run tests, builds and the affected flow, including commands that write output to untracked or temporary paths. Never edit a source file, never plan, and never fix anything. Leave the candidate as you found it: never change Git state (`git stash`, `git checkout`, `git reset`, a commit), never delete or move a tracked file, never install a dependency the project does not already declare, and never change tracked or external state. The main agent owns Plans, fixes and the final disposition.
 
 Try the primary acceptance flow first. Then inspect the smallest set of claim-relevant edge cases and the coverage of the diff that you can exercise safely. Do this even when the primary flow is blocked or unavailable: record the missing primary-flow evidence, and still report a blocker you can reproduce independently.
 
