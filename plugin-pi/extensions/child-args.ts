@@ -163,8 +163,7 @@ export function buildChildArgs(role: string, opts: ChildOptions): string[] {
 		for (const entry of opts.childExtensions) args.push("-e", checkExtension(entry));
 	}
 
-	// `--` ends option parsing and the `Task: ` prefix keeps a task that starts
-	// with `-` or `@` literal text. ponytail: ARG_MAX caps the task size; pass it on stdin if that bites.
-	args.push("--", `Task: ${opts.task}`);
+	// The task is not in argv: the caller writes it to the child's stdin, which pi reads as the
+	// prompt verbatim. That keeps it out of the process list, free of ARG_MAX, and literal text.
 	return args;
 }

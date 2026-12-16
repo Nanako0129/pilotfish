@@ -52,13 +52,15 @@ function readOverrides(): Overrides {
 	const bad = (what: string) => new Error(`pilotfish: ${file}: ${what}`);
 	const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
 	if (!isObject(cfg)) throw bad("must be a JSON object");
-	const models = cfg.models ?? {};
-	if (!isObject(models) || !Object.values(models).every((v) => typeof v === "string")) {
+	const rawModels = cfg.models ?? {};
+	if (!isObject(rawModels)) throw bad('"models" must be an object of "<role>": "provider/id[:level]" strings');
+	// Keys starting with "_" or "$" are comments or schema references, not roles: drop them first.
+	const models = Object.fromEntries(Object.entries(rawModels).filter(([k]) => !/^[_$]/.test(k)));
+	if (!Object.values(models).every((v) => typeof v === "string")) {
 		throw bad('"models" must be an object of "<role>": "provider/id[:level]" strings');
 	}
 	// A misspelled role would silently fall back to the parent's model.
-	// Keys starting with "_" or "$" are comments or schema references, not roles.
-	const unknown = Object.keys(models).filter((k) => !/^[_$]/.test(k) && !(ROLES as readonly string[]).includes(k));
+	const unknown = Object.keys(models).filter((k) => !(ROLES as readonly string[]).includes(k));
 	if (unknown.length) throw bad(`unknown role in "models": ${unknown.join(", ")} (roles: ${ROLES.join(", ")})`);
 	const childExtensions = cfg.childExtensions ?? undefined; // JSON null = not set, like a missing key
 	if (childExtensions !== undefined && !Array.isArray(childExtensions)) {
@@ -72,9 +74,15 @@ function readOverrides(): Overrides {
 // ponytail: reports pile up in the OS temp dir until it is cleaned; prune here if that bites.
 async function capReport(role: string, text: string): Promise<string> {
 	if (Buffer.byteLength(text) <= OUTPUT_CAP) return text;
-	const full = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), "pilotfish-pi-report-")), `${role}.md`);
-	await fs.promises.writeFile(full, text, { encoding: "utf-8", mode: 0o600 });
-	return `${Buffer.from(text).subarray(0, OUTPUT_CAP).toString().replace(/\uFFFD$/, "")}\n\n[Output truncated at ${OUTPUT_CAP} bytes. Full report: ${full}]`;
+	const head = Buffer.from(text).subarray(0, OUTPUT_CAP).toString().replace(/\uFFFD$/, "");
+	try {
+		const full = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), "pilotfish-pi-report-")), `${role}.md`);
+		await fs.promises.writeFile(full, text, { encoding: "utf-8", mode: 0o600 });
+		return `${head}\n\n[Output truncated at ${OUTPUT_CAP} bytes. Full report: ${full}]`;
+	} catch (e) {
+		// A full or read-only temp dir must not cost the role's answer or hide a child's error.
+		return `${head}\n\n[Output truncated at ${OUTPUT_CAP} bytes; the full report could not be saved: ${(e as Error).message}]`;
+	}
 }
 
 // Role body = the markdown after the frontmatter. Only plugin-pi/agents/<role>.md is ever read.
@@ -129,18 +137,12 @@ export default function (pi: ExtensionAPI) {
 				if (!ctx.modelRegistry.find(provider, id)) {
 					throw new Error(`pilotfish: models.${params.role} in pilotfish.json is not an exact model: ${JSON.stringify(override)}. Run \`pi --list-models\` for the exact provider/id.`);
 				}
-				// A child runs with --no-extensions, so a provider an extension registered does not exist there.
-				// ponytail: also refuses an extension that re-registers a built-in provider name; split them if that bites.
-				if (ctx.modelRegistry.getRegisteredProviderIds().includes(provider)) {
-					throw new Error(`pilotfish: models.${params.role} in pilotfish.json uses provider "${provider}", which an extension registers; roles run without extensions. Pin a built-in or models.json provider.`);
-				}
 			}
 			// The parent's own model is passed as-is (no parsing: a custom id may end in ":high").
 			const parentModel = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
-			// A provider an extension registers does not exist in a child (--no-extensions): fail before spawning.
-			if (override === undefined && parentModel && ctx.modelRegistry.getRegisteredProviderIds().includes(parentModel.provider)) {
-				throw new Error(`pilotfish: the session model's provider "${parentModel.provider}" is registered by an extension, and roles run without extensions. Set models.${params.role} in pilotfish.json to a built-in or models.json model.`);
-			}
+			// No pre-check for providers only an extension supplies: pi has no exact test for "exists without
+			// extensions" (an extension may just re-point a built-in provider, or childExtensions may load it
+			// back), so the child's own "Unknown provider" error, with its stderr, is the answer.
 			const model = override ?? (parentModel ? `${parentModel.provider}/${parentModel.id}` : undefined);
 
 			let tmpDir: string | undefined;
@@ -165,7 +167,9 @@ export default function (pi: ExtensionAPI) {
 				const messages: any[] = [];
 				let stderr = "";
 				const code = await new Promise<number | null>((resolve, reject) => {
-					const proc = spawn(inv.command, inv.args, { cwd: ctx.cwd, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+					const proc = spawn(inv.command, inv.args, { cwd: ctx.cwd, shell: false, stdio: ["pipe", "pipe", "pipe"] });
+					proc.stdin.on("error", () => {}); // a child that exits early closes stdin; its exit code reports why
+					proc.stdin.end(params.task);
 					let buf = "";
 					const line = (l: string) => {
 						let ev: any;
@@ -207,11 +211,7 @@ export default function (pi: ExtensionAPI) {
 				// Only a clean "stop" is an answer: "length" is a cut-off reply, "toolUse"/"pending"/"deferred" an unfinished turn.
 				const failed = code !== 0 || last?.stopReason !== "stop";
 				// The cap holds on both paths: a failed child can carry as much text as a finished one.
-				const raw = lastAssistantText(messages);
-				// On failure a write error from capReport must not hide the child's own error: fall back to a plain cut.
-				const text = failed
-					? await capReport(params.role, raw).catch(() => Buffer.from(raw).subarray(0, OUTPUT_CAP).toString())
-					: await capReport(params.role, raw);
+				const text = await capReport(params.role, lastAssistantText(messages));
 				if (failed) {
 					throw new Error(`pilotfish ${params.role} failed (exit ${code}, stop ${last?.stopReason ?? "none"}): ${last?.errorMessage ?? ""}\n${stderr.trim()}\n${text}`.trim());
 				}

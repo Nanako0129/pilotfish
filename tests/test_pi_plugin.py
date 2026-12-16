@@ -92,7 +92,6 @@ def expected_argv(role: str, task: str = "do it") -> list[str]:
         "--exclude-tools", "mcp__*", "--no-approve",
         "--tools", ",".join(EXPECTED_TOOLS[role]),
         "--append-system-prompt", "/tmp/p/prompt.md",
-        "--", f"Task: {task}",
     ]
 
 
@@ -121,19 +120,19 @@ class PiChildArgsTest(unittest.TestCase):
                 self.assertFalse([t for t in tools if "*" in t or t.startswith(("mcp__", "+", "-"))])
                 self.assertEqual(argv[argv.index("--exclude-tools") + 1], "mcp__*")  # bare: spawned with shell:false
 
-    def test_task_stays_literal_text(self) -> None:
-        for task in ["--approve", "@/etc/passwd", "-e /tmp/evil.ts", "--tools bash"]:
+    def test_task_never_enters_argv(self) -> None:
+        # The task goes to the child's stdin (pilotfish.ts): not in the process list, no ARG_MAX, literal.
+        for task in ["--approve", "@/etc/passwd", "-e /tmp/evil.ts", "--tools bash", "secret brief"]:
             with self.subTest(task=task):
                 argv = build("executor", task)["ok"]
-                self.assertEqual(argv[-2:], ["--", f"Task: {task}"])
-                self.assertEqual(argv.count("--"), 1)
-                self.assertNotIn(task, argv[:-2])
+                self.assertEqual(argv, expected_argv("executor"))
+                self.assertFalse([a for a in argv if task in a])
 
     def test_child_extensions_are_absolute_and_outside_the_plugin(self) -> None:
         for role in BASH_ROLES:
             with self.subTest(role=role):
                 argv = build(role, childExtensions=["/opt/gate.ts", "/opt/other/gate2.ts"])["ok"]
-                tail = argv[argv.index("-e"):-2]
+                tail = argv[argv.index("-e"):]
                 self.assertEqual(tail, ["-e", "/opt/gate.ts", "-e", "/opt/other/gate2.ts"])
         inside = str(PLUGIN / "extensions" / "pilotfish.ts")
         bad = [
@@ -261,7 +260,7 @@ class PiPluginFilesTest(unittest.TestCase):
 
     def test_readme_names_the_mcp_bypass_tools(self) -> None:
         readme = (PLUGIN / "README.md").read_text(encoding="utf-8")
-        for needle in ["codemode", "tool_search", "childExtensions", "pilotfish.json", "pi install", "ARG_MAX"]:
+        for needle in ["codemode", "tool_search", "childExtensions", "pilotfish.json", "pi install", "stdin"]:
             self.assertIn(needle, readme)
 
     def test_policy_fits_the_cap_and_names_only_real_roles(self) -> None:
