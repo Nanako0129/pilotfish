@@ -10,10 +10,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugin-pi"
-CHILD_ARGS = PLUGIN / "extensions" / "child-args.ts"
+ROLES_TS = PLUGIN / "extensions" / "roles.ts"
 
 READ_ONLY = ["read", "grep", "find", "ls"]
-# Independent copy of the allowlist table: the test, not the code under test, says what each role may do.
+# Independent copy of the tool table: the test, not the code under test, says what each role may do.
 EXPECTED_TOOLS = {
     "scout": READ_ONLY,
     "plan-verifier": READ_ONLY,
@@ -26,8 +26,10 @@ EXPECTED_TOOLS = {
 ROLES = set(EXPECTED_TOOLS)
 BASH_ROLES = {r for r, t in EXPECTED_TOOLS.items() if "bash" in t}
 READ_ONLY_ROLES = ROLES - BASH_ROLES
-THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
-HARDCODED_MODEL_ID = re.compile(r"\b(?:gemini-\d|claude-(?:opus|sonnet|haiku))", re.I)
+# Every field a definition may carry. A new field is a new capability: add it here only on purpose.
+DEFINITION_FIELDS = {"description", "systemPrompt", "tools", "extensions", "defaultContext", "subagentOnlyExtensions"}
+# Provider and model names that must not be hard-coded anywhere under plugin-pi (users differ; README uses placeholders).
+MODEL_ID = re.compile(r"\b(?:gemini-\w|claude-(?:opus|sonnet|haiku|\d)|gpt-\d|gpt-oss|deepseek-|glm-\d|qwen\d|llama\d|mistral-)", re.I)
 LEAF = "You are a leaf agent. Do the whole assignment yourself in this conversation and never delegate."
 # POLICY.md is injected into the system prompt of every main-session turn; this is a self-imposed budget
 # (the agy rule-file cap, 24,000 bytes), not a measured pi limit.
@@ -37,9 +39,13 @@ RUNNER = """
 import { readFileSync } from "node:fs";
 const m = await import(process.argv[1]);
 const { fn, args } = JSON.parse(readFileSync(0, "utf-8"));
-try { console.log(JSON.stringify({ ok: typeof m[fn] === "function" ? m[fn](...args) : m[fn] })); }
-catch (e) { console.log(JSON.stringify({ err: String(e.message) })); }
+try {
+  const a = args.map((x) => (x && x.__unset ? undefined : x));
+  const out = fn === "buildRegistrations" ? m.buildRegistrations(m.loadRolePrompts(), ...a) : typeof m[fn] === "function" ? m[fn](...a) : m[fn];
+  console.log(JSON.stringify({ ok: out }));
+} catch (e) { console.log(JSON.stringify({ err: String(e.message) })); }
 """
+UNSET = {"__unset": True}
 
 
 def _node_loads_ts() -> bool:
@@ -57,27 +63,23 @@ NODE_LOADS_TS = _node_loads_ts()
 
 
 def call(fn: str, *args):
-    """Run an export of child-args.ts under a node that strips TS types natively (22.18+ or 23.6+)."""
+    """Run an export of roles.ts under a node that strips TS types natively (22.18+ or 23.6+)."""
     if not NODE_LOADS_TS:
-        # Only the argv tests need node; the file and parity checks still run without it.
-        raise unittest.SkipTest("the plugin-pi argv tests need a node that loads .ts files (22.18+ or 23.6+)")
+        # Only the roles.ts tests need node; the file and parity checks still run without it.
+        raise unittest.SkipTest("the plugin-pi roles tests need a node that loads .ts files (22.18+ or 23.6+)")
     proc = subprocess.run(
-        ["node", "--input-type=module", "-e", RUNNER, CHILD_ARGS.as_uri()],
+        ["node", "--input-type=module", "-e", RUNNER, ROLES_TS.as_uri()],
         input=json.dumps({"fn": fn, "args": list(args)}),
         capture_output=True, text=True, check=True,
     )
     return json.loads(proc.stdout)
 
 
-def build(role: str, **opts):
-    # Shell roles refuse an unset childExtensions; default to an explicit [] unless a test unsets it.
-    opts.setdefault("childExtensions", [])
-    if opts["childExtensions"] is UNSET:
-        del opts["childExtensions"]
-    return call("buildChildArgs", role, {"promptFile": "/tmp/p/prompt.md", **opts})
-
-
-UNSET = object()
+def register(child_extensions=UNSET) -> dict:
+    """buildRegistrations(loadRolePrompts(), childExtensions) as {name: definition}."""
+    result = call("buildRegistrations", child_extensions)
+    assert "ok" in result, result
+    return {r["name"]: r["definition"] for r in result["ok"]}
 
 
 def frontmatter(path: Path) -> dict[str, str]:
@@ -86,161 +88,82 @@ def frontmatter(path: Path) -> dict[str, str]:
     return dict(line.split(": ", 1) for line in match.group(1).splitlines())
 
 
-def expected_argv(role: str, task: str = "do it") -> list[str]:
-    return [
-        "--mode", "json", "-p", "--no-session", "--no-extensions", "--no-mcp",
-        "--exclude-tools", "mcp__*", "--no-approve",
-        "--tools", ",".join(EXPECTED_TOOLS[role]),
-        "--append-system-prompt", "/tmp/p/prompt.md",
-    ]
+def readme_json_blocks() -> list[dict]:
+    text = (PLUGIN / "README.md").read_text(encoding="utf-8")
+    return [json.loads(b) for b in re.findall(r"```json\n(.*?)```", text, re.S)]
 
 
-class PiChildArgsTest(unittest.TestCase):
-    def test_exact_argv_per_role(self) -> None:
-        for role in ROLES:
+class PiRolesTest(unittest.TestCase):
+    def test_every_definition_carries_exactly_the_table(self) -> None:
+        defs = register([])
+        self.assertEqual(set(defs), {f"pilotfish-{r}" for r in ROLES})
+        for role, tools in EXPECTED_TOOLS.items():
             with self.subTest(role=role):
-                self.assertEqual(build(role), {"ok": expected_argv(role)})
+                d = defs[f"pilotfish-{role}"]
+                self.assertEqual(d["tools"], tools)
+                self.assertEqual(d.get("extensions"), [])  # no ambient extensions, foreground or background
+                self.assertEqual(d.get("defaultContext"), "fresh")
+                self.assertTrue(set(d) <= DEFINITION_FIELDS, set(d) - DEFINITION_FIELDS)
+                for absent in ("model", "thinking", "subagent", "allowNestedSubagents", "maxSubagentDepth", "mcpDirectTools"):
+                    self.assertNotIn(absent, d)
+                self.assertNotIn("subagent", d["tools"])
+                self.assertTrue({"codemode", "tool_search"}.isdisjoint(d["tools"]))
+                self.assertFalse([t for t in d["tools"] if "*" in t or t.startswith(("mcp__", "+", "-"))])
+                meta = frontmatter(PLUGIN / "agents" / f"pilotfish-{role}.md")
+                self.assertEqual(d["description"], meta["description"])
+                self.assertIn(LEAF, d["systemPrompt"])
+                self.assertNotIn("name: pilotfish", d["systemPrompt"])  # frontmatter stripped
 
-    def test_read_only_roles_lack_write_tools_and_extensions(self) -> None:
-        for role in READ_ONLY_ROLES:
-            with self.subTest(role=role):
-                # Even a configured, valid childExtensions list must not reach a read-only role.
-                argv = build(role, childExtensions=["/opt/gate.ts"])["ok"]
-                tools = argv[argv.index("--tools") + 1].split(",")
-                self.assertFalse(set(tools) & {"bash", "write", "edit"})
-                self.assertNotIn("-e", argv)
-                self.assertNotIn("--extension", argv)
+    def test_bash_roles_carry_the_child_extensions_and_read_only_roles_never_do(self) -> None:
+        for listed in ([], ["/opt/gate.ts", "/opt/other/gate2.ts"]):
+            defs = register(listed)
+            for role in ROLES:
+                with self.subTest(role=role, listed=listed):
+                    d = defs[f"pilotfish-{role}"]
+                    if role in BASH_ROLES:
+                        self.assertEqual(d["subagentOnlyExtensions"], listed)
+                    else:
+                        self.assertNotIn("subagentOnlyExtensions", d)
 
-    def test_no_role_can_reach_mcp_through_codemode_or_tool_search(self) -> None:
-        for role in ROLES:
-            with self.subTest(role=role):
-                argv = build(role)["ok"]
-                tools = argv[argv.index("--tools") + 1].split(",")
-                self.assertTrue({"codemode", "tool_search"}.isdisjoint(tools))
-                self.assertFalse([t for t in tools if "*" in t or t.startswith(("mcp__", "+", "-"))])
-                self.assertEqual(argv[argv.index("--exclude-tools") + 1], "mcp__*")  # bare: spawned with shell:false
+    def test_bash_roles_are_omitted_while_child_extensions_is_unset(self) -> None:
+        for unset in (UNSET, None):
+            with self.subTest(unset=unset):
+                self.assertEqual(set(register(unset)), {f"pilotfish-{r}" for r in READ_ONLY_ROLES})
 
-    def test_child_extensions_are_absolute_and_outside_the_plugin(self) -> None:
-        for role in BASH_ROLES:
-            with self.subTest(role=role):
-                argv = build(role, childExtensions=["/opt/gate.ts", "/opt/other/gate2.ts"])["ok"]
-                tail = argv[argv.index("-e"):]
-                self.assertEqual(tail, ["-e", "/opt/gate.ts", "-e", "/opt/other/gate2.ts"])
+    def test_child_extensions_must_be_a_list_of_absolute_paths_outside_the_plugin(self) -> None:
+        self.assertEqual(call("checkExtension", "/opt/gate.ts"), {"ok": "/opt/gate.ts"})
         inside = str(PLUGIN / "extensions" / "pilotfish.ts")
         bad = [
-            "gate.ts", "./gate.ts", "../gate.ts", "builtin:mcp", "npm:some-pkg", "",
+            "gate.ts", "./gate.ts", "../gate.ts", "builtin:mcp", "npm:some-pkg", "", 42, None,
             str(PLUGIN), inside, str(PLUGIN / "extensions" / ".." / "extensions" / "pilotfish.ts"),
+            str(PLUGIN / "..x" / "gate.ts"),
         ]
         for entry in bad:
             with self.subTest(entry=entry):
-                self.assertIn("err", build("executor", childExtensions=[entry]))
-        self.assertIn("err", build("executor", childExtensions=[42]))
-        # Bypass shapes from review: a `..x` directory inside the plugin, a case variant on a
-        # case-insensitive disk, and another copy of the package (another worktree or clone).
-        for entry in [str(PLUGIN / "..x" / "gate.ts"), inside.lower() if Path(inside.lower()).exists() else inside]:
-            with self.subTest(entry=entry):
-                self.assertIn("err", build("executor", childExtensions=[entry]))
-        with tempfile.TemporaryDirectory() as copy:
+                self.assertIn("err", call("checkExtension", entry))
+                self.assertIn("err", call("buildRegistrations", [entry]))
+        lower = inside.lower()
+        if Path(lower).exists():  # a case variant on a case-insensitive disk
+            self.assertIn("err", call("checkExtension", lower))
+        for shape in ("/opt/gate.ts", {"0": "/opt/gate.ts"}):
+            with self.subTest(shape=shape):
+                self.assertIn("err", call("buildRegistrations", shape))
+        with tempfile.TemporaryDirectory() as copy:  # another copy of the package (worktree or clone)
             (Path(copy) / "package.json").write_text('{"name": "pilotfish-pi"}', encoding="utf-8")
             (Path(copy) / "extensions").mkdir()
-            self.assertIn("err", build("executor", childExtensions=[str(Path(copy) / "extensions" / "pilotfish.ts")]))
-
-    def test_shell_roles_refuse_unset_child_extensions(self) -> None:
-        for role in BASH_ROLES:
-            with self.subTest(role=role):
-                for unset in (UNSET, None):
-                    result = build(role, childExtensions=unset)
-                    self.assertIn("err", result)
-                    self.assertIn('Set "childExtensions" in', result["err"])  # the remedy, not any error naming the key
-                self.assertNotIn("-e", build(role, childExtensions=[])["ok"])
-        for role in READ_ONLY_ROLES:
-            with self.subTest(role=role):
-                self.assertEqual(build(role, childExtensions=UNSET)["ok"], expected_argv(role))
-
-    def test_malformed_tool_lists_throw(self) -> None:
-        self.assertEqual(call("validateTools", ["read", "bash"]), {"ok": ["read", "bash"]})
-        for tools in [[], ["*"], ["-bash"], ["+bash"], ["read", "*"], ["mcp__x"], ["codemode"], ["tool_search"],
-                      ["read", "read"], ["Bash"], ["read,bash"], "read"]:
-            with self.subTest(tools=tools):
-                self.assertIn("err", call("validateTools", tools))
-
-    def test_role_must_be_one_of_the_seven(self) -> None:
-        for role in ["../x", "../../etc/passwd", "scout/../x", "", "Scout", "constructor", "__proto__", "toString", "pilotfish-scout"]:
-            with self.subTest(role=role):
-                self.assertIn("err", build(role))
-
-    def test_model_override_is_exact_provider_id_level(self) -> None:
-        argv = build("scout", model="google-ai-ultra/gemini-3.5-flash-lite")["ok"]
-        self.assertEqual(argv[argv.index("--provider"):argv.index("--provider") + 4],
-                         ["--provider", "google-ai-ultra", "--model", "gemini-3.5-flash-lite"])
-        self.assertNotIn("--thinking", argv)
-        argv = build("scout", model="google-ai-ultra/gemini-3.5-flash-lite:high")["ok"]
-        self.assertEqual(argv[argv.index("--model") + 1], "gemini-3.5-flash-lite")
-        self.assertEqual(argv[argv.index("--thinking") + 1], "high")
-        # A colon that is not a thinking level belongs to the id.
-        argv = build("scout", model="ollama/llama3:8b")["ok"]
-        self.assertEqual(argv[argv.index("--model") + 1], "llama3:8b")
-        # The user's pinned level beats the per-call argument (the policy passes one on every call).
-        argv = build("scout", model="a/b:high", thinking="low")["ok"]
-        self.assertEqual(argv[argv.index("--thinking") + 1], "high")
-        argv = build("scout", model="a/b", thinking="low")["ok"]
-        self.assertEqual(argv[argv.index("--thinking") + 1], "low")
-        # The parent's own model passes through unparsed, a level-like suffix included.
-        argv = build("scout", parentModel={"provider": "zai", "id": "GLM-5.1-FP8:high"})["ok"]
-        self.assertEqual(argv[argv.index("--provider"):argv.index("--provider") + 4],
-                         ["--provider", "zai", "--model", "GLM-5.1-FP8:high"])
-        self.assertNotIn("--thinking", argv)
-        # Real catalogue ids carry `@` and `~`; the shape check must pass them (existence is checked
-        # against pi's model registry in pilotfish.ts, which this pure-module test cannot load).
-        for model, mid in [("cloudflare-workers-ai/@cf/cloudflare/clef", "@cf/cloudflare/clef"),
-                           ("openrouter/~anthropic/claude-sonnet-latest", "~anthropic/claude-sonnet-latest")]:
-            argv = build("scout", model=model)["ok"]
-            self.assertEqual(argv[argv.index("--model") + 1], mid)
-        for model in ["sonnet", "sonnet:high", "gemini", "/id", "p/", "p/a b", "--x/y", "p/--x", "p/id\n", "p//", ""]:
-            with self.subTest(model=model):
-                self.assertIn("err", build("scout", model=model))
-
-    def test_thinking_is_one_of_the_documented_levels(self) -> None:
-        for level in THINKING:
-            argv = build("scout", thinking=level)["ok"]
-            self.assertEqual(argv[argv.index("--thinking") + 1], level)
-        for level in ["", "ultra", "--tools", "HIGH"]:
-            with self.subTest(level=level):
-                self.assertIn("err", build("scout", thinking=level))
-
-    def test_prompt_file_is_required(self) -> None:
-        self.assertIn("err", call("buildChildArgs", "scout", {"promptFile": ""}))
-
-    def test_child_stdin_keeps_the_brief_as_text(self) -> None:
-        # pi dispatches a prompt starting with "/" as a command, skill or template, and drops a blank one.
-        for task in ["/review the diff", "/skill:x", "--approve", "@/etc/passwd", "plain brief"]:
-            with self.subTest(task=task):
-                self.assertEqual(call("childStdin", task), {"ok": f"Task: {task}"})
-        for task in ["", "   \n\t", None, 1]:
-            with self.subTest(task=task):
-                self.assertIn("err", call("childStdin", task))
-
-    def test_extension_providers_fail_closed(self) -> None:
-        ext = ["acme", "anthropic"]
-        for role in ROLES:
-            with self.subTest(role=role):
-                # A provider no extension touches passes; one an extension touches is refused for every role.
-                self.assertNotIn("err", call("checkProviderReachable", role, "google", ext))
-                result = call("checkProviderReachable", role, "anthropic", ext)
-                self.assertIn("err", result)
-                self.assertIn("Pin models.", result["err"])
+            self.assertIn("err", call("checkExtension", str(Path(copy) / "extensions" / "pilotfish.ts")))
 
 
 class PiPluginFilesTest(unittest.TestCase):
-    def test_role_files_match_the_table(self) -> None:
+    def test_role_files_are_prompt_bodies_with_name_and_description_only(self) -> None:
         files = {p.stem: p for p in (PLUGIN / "agents").glob("*.md")}
         self.assertEqual(set(files), {f"pilotfish-{r}" for r in ROLES})
-        for role, tools in EXPECTED_TOOLS.items():
+        for role in ROLES:
             with self.subTest(role=role):
                 path = files[f"pilotfish-{role}"]
                 meta = frontmatter(path)
+                self.assertEqual(set(meta), {"name", "description"})  # tools live in roles.ts, never in a file
                 self.assertEqual(meta["name"], f"pilotfish-{role}")
-                self.assertEqual(meta["tools"].split(","), tools)
                 self.assertTrue(meta["description"])
                 self.assertIn(LEAF, path.read_text(encoding="utf-8"))
         self.assertEqual(call("ROLE_TOOLS"), {"ok": EXPECTED_TOOLS})  # last: skipped without node
@@ -250,40 +173,93 @@ class PiPluginFilesTest(unittest.TestCase):
         for path in (PLUGIN / "agents").glob("*.md"):
             self.assertLessEqual(set(re.findall(pattern, path.read_text(encoding="utf-8"))), {f"pilotfish-{r}" for r in ROLES}, path.name)
 
-    def test_package_declares_peers_only(self) -> None:
+    def test_package_declares_peers_only_and_exports_no_agents(self) -> None:
         pkg = json.loads((PLUGIN / "package.json").read_text(encoding="utf-8"))
         self.assertNotIn("dependencies", pkg)
+        self.assertNotIn("subagents", pkg)  # no `subagents.agents` export: roles are registered at runtime
         self.assertTrue(pkg["peerDependencies"])
         self.assertEqual(set(pkg["peerDependencies"].values()), {"*"})
+        self.assertEqual(pkg["pi"]["extensions"], ["./extensions/pilotfish.ts"])
         for entry in pkg["pi"]["extensions"]:
             self.assertTrue((PLUGIN / entry).is_file(), entry)
+        self.assertFalse((PLUGIN / "extensions" / "child-args.ts").exists())
 
     def test_license_is_the_repo_license(self) -> None:
         self.assertEqual((PLUGIN / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
 
     def test_extension_source_facts_that_need_a_live_pi_to_observe(self) -> None:
-        # Not a guard: pilotfish.ts needs the pi host to load, so these facts are only
-        # checked live (plugin-pi/docs/live-check.md). This scan only notices a deletion of the lines that carry them.
+        # Not a guard: pilotfish.ts needs the pi host to load, so these facts are only checked live
+        # (plugin-pi/docs/live-check.md). This scan only notices a deletion of the lines that carry them.
         src = (PLUGIN / "extensions" / "pilotfish.ts").read_text(encoding="utf-8")
-        for needle in ["shell: false", "mode: 0o600", "mkdtemp", "finally", "before_agent_start", "buildChildArgs(", "adapted from pi's"]:
+        for needle in ["PI_SUBAGENT_CHILD", "REGISTER_EVENT", "session_start", "session_shutdown", "before_agent_start",
+                       "pilotfish_policy", "getRegisteredProviderIds", "buildRegistrations("]:
             self.assertIn(needle, src)
+        self.assertLess(src.index("PI_SUBAGENT_CHILD"), src.index("pi.on("))  # the child guard comes first
+        for gone in ["pilotfish_agent", "spawn", "registerTool"]:
+            self.assertNotIn(gone, src)
 
-    def test_readme_names_the_mcp_bypass_tools(self) -> None:
+    def test_no_model_id_anywhere_under_plugin_pi(self) -> None:
+        # The live-check record names the models a measured run used; that is evidence, not configuration.
+        for path in PLUGIN.rglob("*"):
+            if path.is_file() and path.name not in ("LICENSE", "live-check.md"):
+                with self.subTest(path=str(path.relative_to(PLUGIN))):
+                    self.assertIsNone(MODEL_ID.search(path.read_text(encoding="utf-8")))
+
+    def test_readme_model_scope_example_names_exactly_the_role_table(self) -> None:
+        scopes = [b["subagents"]["modelScope"] for b in readme_json_blocks() if "modelScope" in b.get("subagents", {})]
+        self.assertEqual(len(scopes), 1)
+        scope = scopes[0]
+        self.assertIs(scope["enforce"], True)
+        self.assertIs(scope["strict"], True)
+        # Agent keys are exact names, not globs; `inherit` and `scoped` expand to the parent's model.
+        self.assertEqual(set(scope["agents"]), {f"pilotfish-{r}" for r in ROLES})
+        allows = [scope.get("allow", [])] + [a["allow"] for a in scope["agents"].values()]
+        for allow in allows:
+            self.assertIsInstance(allow, list)
+            self.assertTrue(set(allow).isdisjoint({"inherit", "scoped"}))
+        for a in scope["agents"].values():
+            self.assertTrue(a["allow"])
+
+    def test_readme_settings_example_overrides_only_model_and_thinking_of_real_roles(self) -> None:
+        blocks = [b["subagents"] for b in readme_json_blocks() if "agentOverrides" in b.get("subagents", {})]
+        self.assertEqual(len(blocks), 1)
+        overrides = blocks[0]["agentOverrides"]
+        self.assertTrue(overrides)
+        self.assertLessEqual(set(overrides), {f"pilotfish-{r}" for r in ROLES})
+        for name, fields in overrides.items():
+            self.assertLessEqual(set(fields), {"model", "thinking"}, name)
+
+    def test_readme_states_the_conditions_a_user_must_know(self) -> None:
         readme = (PLUGIN / "README.md").read_text(encoding="utf-8")
-        for needle in ["codemode", "tool_search", "childExtensions", "pilotfish.json", "pi install", "stdin"]:
+        for needle in ["pi-subagents", "pi install", "agentOverrides", "modelScope", "childExtensions", "pilotfish.json",
+                       "disabledFeatures", "session-sharing", "agent-management", "autoResume", "Lost from v1",
+                       "agentScope", "codemode", "tool_search"]:
             self.assertIn(needle, readme)
+        for role in ROLES:
+            self.assertIn(f"`{role}`", readme)
 
     def test_policy_fits_the_cap_and_names_only_real_roles(self) -> None:
         raw = (PLUGIN / "rules" / "POLICY.md").read_bytes()
         self.assertLessEqual(len(raw), POLICY_CAP)
         text = raw.decode("utf-8")
-        self.assertNotRegex(text, r"pilotfish-[a-z]")
-        self.assertIsNone(HARDCODED_MODEL_ID.search(text))
-        self.assertIn("pilotfish_agent", text)
+        names = set(re.findall(r"pilotfish-[a-z<][a-z>-]*", text))
+        self.assertLessEqual(names, {f"pilotfish-{r}" for r in ROLES} | {"pilotfish-<role>"})
+        self.assertIsNone(MODEL_ID.search(text))
         for role in ROLES:
             self.assertIn(f"`{role}`", text)
-        for gone in ["invoke_subagent", "swarm", "TypeName", "Workspace: branch"]:
+        for gone in ["pilotfish_agent", "invoke_subagent", "swarm", "TypeName", "Workspace: branch"]:
             self.assertNotIn(gone, text)
+
+    def test_policy_carries_the_pi_subagents_call_rules(self) -> None:
+        text = (PLUGIN / "rules" / "POLICY.md").read_text(encoding="utf-8")
+        for needle in [
+            'subagent({agent: "pilotfish-<role>"', 'options: {context: "fresh"}', "Never pass `machine` or `share`",
+            "never put a pilotfish role in a workflow", "Never pass `agentScope`", "Pass `cwd` only for this session's project or one of its worktrees",
+            "wait for each result and read it before any work that depends on it", "keeps running after the turn",
+            "Never `eject`, `disable`, `update`", "stored on disk", "has no path scope", "Never pick a provider an extension registers",
+            "`provider/id[:level]`", "do not rely on it and tell the user",
+        ]:
+            self.assertIn(needle, text)
 
     def test_every_template_rule_has_a_parity_row_quoting_the_pi_policy(self) -> None:
         # Same check as tests/test_agy_plugin.py, against plugin-pi/rules/POLICY.md: one row per

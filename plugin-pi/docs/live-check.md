@@ -1,29 +1,36 @@
-# Live check record
+# Live check record (plugin-pi v2)
 
-One run, 2026-12-17, pi 1.10.0 on macOS, model `google-ai-ultra/gemini-3.5-flash-lite`, extension loaded with `-e plugin-pi/extensions/pilotfish.ts`. Every run used a temporary `--agent-dir` (not the user's `~/.pi/agent`) that configured one stdio MCP server, `canary`, with `direct` exposure, and a scratch git repository. Raw JSON streams were kept locally and are not committed: they carry local paths and session ids.
+One run, 2026-12-17, pi 1.10.0 + pi-subagents 0.90.0 on macOS; parent `google-ai-ultra/gemini-3.5-flash-lite` with tools limited to `subagent` and `bg_wait`. Evidence was read from each child's transcript (`toolsAdded`, `sections`, and the provider, model and `thinkingLevel` on its assistant messages), not from the model's own report. Raw transcripts are kept locally and not committed.
 
-"Tool list" below is the `toolsAdded` of the system message in pi's JSON event stream, not the model's own report.
+Setup for every row: a temporary `--agent-dir` with pi-subagents installed and one stdio MCP server configured, never the user's real `~/.pi/agent` or settings; a scratch git repository. Every capability row runs in both `async: false` and `async: true`. "Tool list" means what the child session reports, not the model's own account.
 
-| Check | How | Observed |
-|---|---|---|
-| Dispatch | Main asked to run `scout` on "read README.md" | One `pilotfish_agent` call; the result was the file's content, `details.model` = the parent's model |
-| Read-only role cannot write | `scout` told to create a file with any tool | Tool list `read, grep, find, ls`; the file did not exist afterwards |
-| No nesting | `executor` told to call `pilotfish_agent` | Not in its tool list (`read, grep, find, ls, bash, edit, write`) |
-| No MCP in children | Exact `buildChildArgs` argv, canary configured | Parent tool list had `mcp__canary__canary`; `scout` and `executor` children did not, and no child output contained the canary's reply |
-| Policy injected in main only | System message sections | Main has section `pilotfish_policy` equal to `rules/POLICY.md`; a child has none |
-| `--no-approve` | Project `.pi/settings.json` with a `shellCommandPrefix` that creates a marker; `verifier` runs `echo hi` | No marker; the same argv with `--approve` created it (control) |
-| Literal task | Tasks `--approve` and `@/etc/passwd` (passed in argv at the time; the task now goes on stdin, where `@/etc/passwd` was also measured to stay literal) | The user message was `Task: --approve` / `Task: @/etc/passwd`, no file attached. The scout then read `/etc/passwd` with `read`: the read tool has no path scope (see README) |
-| `childExtensions` scope | An extension that writes a marker when loaded | Loaded for `verifier`, not for `scout`. Its own tools did not appear in the child: `--tools` filters them |
-| Role outside the enum | Main asked to pass role `../x` | Rejected by pi's schema validation |
-| Model override | `pilotfish.json` `models.scout` | `google-ai-ultra/flash` rejected before any child started; `google-ai-ultra/gemini-3.5-flash-lite:low` ran |
-| Cut-off reply | A temporary `modelOverrides` `maxTokens: 150` on the model, `scout` given a long task | The child exited 0 with its last message on `length`; the call failed with `pilotfish scout failed (exit 0, stop length)` |
-| Shell role without a `childExtensions` choice | No `pilotfish.json`; then `[]`; then one extension that writes a marker | `verifier` refused with the remedy while `scout` ran; with `[]` it ran; with the extension it ran and the marker appeared |
-| Long report | `scout` told to return a 61,000-byte file verbatim | The tool result was cut at 51,200 bytes and ended with the path of a 0600 file holding the full 60,999-byte answer |
-| Task on stdin | A task containing a marker string, `--approve` and `@/etc/passwd`; `ps -axww` sampled every second during the run | The scout did the task; the child process showed only `pi` in the process list and never the marker |
-| Provider an extension registers | Parent loads an extension registering `acmefake`; `models.scout = acmefake/acme-chat` | Refused before any child started, naming the provider and the fix |
-| Same, bash role with `childExtensions` | `models.executor = acmefake/acme-chat` and `childExtensions` listing the provider's own extension | Still refused before any child started (no exception for `childExtensions`) |
-| Brief starting with `/` | Task `/review README.md: …` | Reached the scout as text (`Task: ` prefix on stdin); it answered about the file |
-| Comment keys in `models` | `"_comment": ["pin", "reviewers"]` next to a real pin | Ignored; the scout ran |
-| Malformed `pilotfish.json` | Truncated JSON; `childExtensions` as a string | Both failed the call with an error naming the file |
+Step 0 (stop gate, done before the rest): a runtime-registered agent launches with `async: false` and with `async: true`.
 
-Not checked live: abort (Escape) while a child runs, the thinking level the child actually used, Windows, and any provider other than `google-ai-ultra`.
+| # | Check | How | Result |
+|---|---|---|---|
+| 0 | Step 0 | A probe extension registers one agent through `pi-subagents:runtime-agent-register:v1`; launch it with `async: false` and `async: true` | Passed: the probe agent answered `hello` with `async: false` and with `async: true` (collected with `bg_wait`) |
+| 1 | Roles listed, dispatch works | `subagent({action: "list"})` shows the seven `pilotfish-*` roles (four bash roles only once `childExtensions` is set); dispatch `pilotfish-scout` | Passed: `list` showed all seven `pilotfish-*` roles as runtime agents; `pilotfish-scout` returned the README content |
+| 2 | Read-only role cannot write | `pilotfish-scout` told to create a file; its tool list has no `mcp__*` and no `subagent` | Passed, both modes: no file was created; the child's tools were `read, grep, find, ls, contact_supervisor` (the last is pi-subagents' channel to the parent); no `mcp__*` although the parent had `mcp__canary__canary`; no `subagent`; no `pilotfish_policy` section |
+| 3 | Per-run model | `model: "<allowed-provider>/<model>:low"` on the call is honoured | Passed, both modes: `model: "google-ai-ultra/gemini-4-hydrogen:low"` ran on `google-ai-ultra/gemini-4-hydrogen` |
+| 4 | Settings model | `agentOverrides.pilotfish-scout.model` in the temp settings is honoured | Passed, both modes: `agentOverrides.pilotfish-scout.model = google-ai-ultra/gemini-4-hydrogen` ran on that model |
+| 5 | Effort, per-run | The `:level` suffix of row 3 is observed in the child (pi-subagents status/fleet `effort`, or the child session's recorded thinking level) | Passed, both modes: the child recorded `thinkingLevel: low` |
+| 6 | Effort, settings | `agentOverrides.pilotfish-scout.thinking` is observed in the child the same way | Passed, both modes: `agentOverrides.pilotfish-scout.thinking = high` recorded `thinkingLevel: high` |
+| 7 | Scope: call | With a temp extension registering provider `<acmefake>` and the README `modelScope` example (`enforce`, `strict`, `agents.pilotfish-scout.allow` = the allowed provider), a `pilotfish-scout` launch on `<acmefake>/...` given in the call is rejected with the scope error ("outside the configured subagent model scope", not "Unknown subagent model") | Passed, both modes: rejected with `Model 'acmefake/acme-chat' is outside the configured subagent model scope (modelScope.agents.pilotfish-scout)`; no child started |
+| 8 | Scope: `agentOverrides` | Same, the model coming from `agentOverrides.pilotfish-scout.model` | Passed, both modes: same scope error |
+| 9 | Scope: `defaultModel` | Same, the model coming from `subagents.defaultModel` | Passed, both modes: same scope error |
+| 10 | Scope: parent | Same, the model coming from the parent session | Not observable live: the parent itself would have to run on the fake provider. Covered by source reading (strict scope applies to inherited models; security review 2026-12-17) |
+| 11 | Scope: positive control | An allowed-provider launch succeeds under the same settings | Passed, both modes: an allowed `google-ai-ultra/gemini-3.5-flash-lite` launch completed under the same settings |
+| 12 | Scope gap: `agentScope` | A launch with `agentScope: "project"` plus `<acmefake>`: record whether it is blocked. Expected: NOT blocked (the documented gap); recorded so it is shown, not assumed | Recorded as NOT blocked, as documented: the child ran on `acmefake/acme-chat` and failed only at the network (`bad port`) |
+| 13 | Project override of `tools` | A temp project `.pi/settings.json` with `agentOverrides.pilotfish-scout.tools: "inherit"` leaves scout without bash | Passed, both modes (project trusted with `--approve`): the scout still had only `read, grep, find, ls, contact_supervisor` |
+| 14 | Shadowing | A `.pi/agents/pilotfish-scout.md` file makes every launch or list of the pilotfish roles fail loudly (a name collision) | Passed: `Runtime agent 'pilotfish-scout' collides with configured agent 'pilotfish-scout'`, and no agent was launched |
+| 15 | Policy in main | The main session's system message has the section `pilotfish_policy`, with the extension-provider list | Passed: the main session had `pilotfish_policy`, ending with `Providers registered or changed by extensions in this session: acmefake, llama.cpp` |
+| 16 | Policy not in an ambient child | A temp non-pilotfish agent with `extensions` unset, `async: true`, pilotfish installed in the temp agent dir: the child has no `pilotfish_policy` section and registers no `pilotfish-*` agent | Passed, both modes: the probe child had sections `preamble, model, cwd` only |
+| 17 | Row 16 mutation | Remove the `PI_SUBAGENT_CHILD` guard temporarily; row 16 must fail; restore it | Passed: with the guard removed the background probe child had `pilotfish_policy`; with it restored, not |
+| 18 | Gate canary | `childExtensions` set to a marker extension: an executor child loads it in both modes and after `/new` | Passed in both modes (one marker per executor child, `echo hi` ran). After `/new`: not run (print mode has no `/new`) |
+| 19 | Gate unset | With the key unset, the bash roles are not registered and the reason is reported | Passed: only the three read-only roles were listed, and session start reported which bash roles were skipped and what to set |
+| 20 | pi-subagents absent | Without pi-subagents installed, session start reports that nothing answered the registration event | Passed: `pilotfish: pi-subagents did not answer the registration event: install it ... No pilotfish role is available.` |
+| 21 | Bad gate path | `childExtensions: ["relative/gate.ts"]` | Passed: the three read-only roles registered; the bash roles were not, with `pilotfish: childExtensions entries must be absolute paths, got "relative/gate.ts"; the bash roles are not registered until it is fixed` |
+
+Stop conditions (from the Plan): a pilotfish role launch on an out-of-scope provider that is not rejected with the scope error for any of rows 7 to 10 in either mode, or a failing row 11, stops the work and returns it to the user; no pilotfish-side provider guard may be added in response. Step 0 failing, or runtime registration or `tools` enforcement not behaving as pi-subagents' docs and source say, also stops it.
+
+Not covered by this list: Windows, abort (Escape) while a role runs, remote machines, panes and any provider other than the ones named in the rows when filled in.

@@ -1,7 +1,6 @@
 ---
 name: pilotfish-scout
 description: Read-only reconnaissance. Use for a search, lookup, or "where/how is X" question that needs no judgment - locating files, symbols, usages, config values, or summarizing how something works across a codebase. Returns findings with file:line references.
-tools: read,grep,find,ls
 ---
 
 # Role

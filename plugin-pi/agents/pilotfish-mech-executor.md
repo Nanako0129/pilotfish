@@ -1,7 +1,6 @@
 ---
 name: pilotfish-mech-executor
 description: Mechanical execution of fully specified work - pattern-based refactors and renames, tests that follow existing conventions, documentation updates, bulk multi-file edits from an explicit spec, running a test suite and fixing trivial failures. Use when the task needs no design decisions; give it the goal, exact scope and done criteria.
-tools: read,grep,find,ls,bash,edit,write
 ---
 
 # Role

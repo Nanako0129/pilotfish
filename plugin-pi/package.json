@@ -1,7 +1,7 @@
 {
   "name": "pilotfish-pi",
   "version": "0.1.0",
-  "description": "pilotfish orchestration policy and a role-dispatch tool for the pi coding agent",
+  "description": "pilotfish orchestration policy and seven roles registered into pi-subagents, for the pi coding agent",
   "type": "module",
   "license": "MIT",
   "keywords": ["pi-package"],
@@ -9,8 +9,6 @@
     "extensions": ["./extensions/pilotfish.ts"]
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*",
-    "typebox": "*"
+    "@earendil-works/pi-coding-agent": "*"
   }
 }
