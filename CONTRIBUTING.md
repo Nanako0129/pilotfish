@@ -18,7 +18,10 @@ git switch -c your-change
 python3 -m unittest discover -s tests -v
 ```
 
-The test suite uses the Python standard library. Fixture-local `npm test`
+The test suite uses the Python standard library. The `plugin-pi` argv tests in
+`tests/test_pi_plugin.py` also run `node`, which must load the TypeScript
+file directly (Node.js 22.18+ or 23.6+; tested on 24). Without such a `node`
+on `PATH` they are skipped and the rest of the suite still runs. Fixture-local `npm test`
 commands described under `benchmarks/` apply to those disposable benchmark
 repositories, not to the pilotfish repository itself.
 

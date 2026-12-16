@@ -2,6 +2,10 @@
 
 All notable changes to pilotfish. The installed version is stamped inside the policy block in `~/.claude/CLAUDE.md` (`<!-- pilotfish vX.Y.Z -->`); installs older than v1.1.0 carry no stamp.
 
+## Unreleased
+
+**pilotfish for the pi coding agent (`plugin-pi`, preview).** [`plugin-pi`](plugin-pi/README.md) adds a pi package: a `pilotfish_agent` tool that runs one of the seven roles as an isolated child `pi` process, and the orchestration policy added to the main session's system prompt. A child's tools are fixed by a hard-coded `--tools` allowlist (read-only roles have no `bash`, `write` or `edit`), with `--no-extensions --no-mcp --exclude-tools mcp__* --no-approve`, and the task written to the child's stdin, never into argv. Models come from the parent or an exact `provider/id[:level]` in `~/.pi/agent/pilotfish.json`. Because children drop the main session's extensions, the bash-capable roles refuse to start until that file names the safety extensions to load back (`childExtensions`), or `[]`. [`plugin-pi/docs/pi-parity.md`](plugin-pi/docs/pi-parity.md) maps every template rule to the pi policy. Covered by `tests/test_pi_plugin.py` (argv, validation, parity); one live run in pi 1.10.0 with one model is recorded in [`plugin-pi/docs/live-check.md`](plugin-pi/docs/live-check.md). No change to the Claude Code plugin or `plugin-agy`.
+
 ## v1.8.0 — 2026-12-09
 
 **Opt-in Swarm delegation track for the Antigravity CLI (#111).** [`plugin-agy`](plugin-agy/README.md) now ships a `/pilotfish-swarm` skill (`plugin-agy/skills/pilotfish-swarm/SKILL.md`) alongside its seven default `invoke_subagent` leaf subagents. On agy 1.5.27, custom agent frontmatter and `invoke_subagent` accept only four fixed model tiers (`inherit`, `flash_lite`, `flash`, `pro`) with no effort parameter, so a role could not target specific model IDs, efforts, or future Gemini models. The new skill authorizes `swarm` calls and discovers live models, display names, and quotas via `swarm{action:"models", all:true}` with no model IDs hardcoded in the policy or skill text.
