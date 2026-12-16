@@ -40,7 +40,6 @@ export const ROLE_TOOLS: Record<Role, readonly string[]> = {
 };
 
 export interface ChildOptions {
-	task: string;
 	/** Path of the temp file holding the role prompt. */
 	promptFile: string;
 	/** The user's override, `provider/id[:level]`; parsed and validated here. */
@@ -120,7 +119,6 @@ function checkExtension(entry: unknown): string {
 export function buildChildArgs(role: string, opts: ChildOptions): string[] {
 	if (!Object.hasOwn(ROLE_TOOLS, role)) throw new Error(`pilotfish: unknown role ${JSON.stringify(role)}`);
 	const tools = validateTools(ROLE_TOOLS[role as Role]);
-	if (typeof opts.task !== "string") throw new Error("pilotfish: task must be a string");
 	if (typeof opts.promptFile !== "string" || !opts.promptFile) throw new Error("pilotfish: promptFile is required");
 
 	const args = [
@@ -163,7 +161,41 @@ export function buildChildArgs(role: string, opts: ChildOptions): string[] {
 		for (const entry of opts.childExtensions) args.push("-e", checkExtension(entry));
 	}
 
-	// The task is not in argv: the caller writes it to the child's stdin, which pi reads as the
-	// prompt verbatim. That keeps it out of the process list, free of ARG_MAX, and literal text.
+	// The task is not in argv: the caller writes childStdin(task) to the child's stdin. That keeps it
+	// out of the process list and free of ARG_MAX.
 	return args;
+}
+
+/**
+ * What goes to the child's stdin. pi trims piped stdin and treats a prompt that starts with `/` as a
+ * command, skill or template, so the `Task: ` prefix keeps the brief as the model's text, and a blank
+ * task (which pi would drop, sending no prompt at all) is refused here.
+ */
+export function childStdin(task: unknown): string {
+	if (typeof task !== "string" || !task.trim()) throw new Error("pilotfish: task must be a non-empty brief");
+	return `Task: ${task}`;
+}
+
+/**
+ * Fail closed when the role's provider exists only through an extension: the child runs with
+ * --no-extensions and would otherwise fuzzy-match another model or fall back to a built-in
+ * endpoint, reporting success. A bash role that loads childExtensions is let through (the user named
+ * what to load back; pilotfish cannot see inside it). Read-only roles never load extensions.
+ * ponytail: also refuses an extension that only re-points a built-in provider; that is the chosen cost.
+ */
+export function checkProviderReachable(
+	role: string,
+	provider: string,
+	extensionProviders: readonly string[],
+	childExtensions?: string[] | null,
+): void {
+	if (!extensionProviders.includes(provider)) return;
+	const loadsExtensions = ROLE_TOOLS[role as Role]?.includes("bash") && (childExtensions?.length ?? 0) > 0;
+	if (loadsExtensions) return;
+	throw new Error(
+		`pilotfish: ${role} would run on provider "${provider}", which an extension registers or changes, but ` +
+			`roles run without extensions, so it could reach a different model or endpoint. Pin models.${role} ` +
+			`in pilotfish.json to a model of a provider no extension touches` +
+			(ROLE_TOOLS[role as Role]?.includes("bash") ? ", or load that extension through childExtensions." : "."),
+	);
 }

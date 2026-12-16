@@ -216,9 +216,35 @@ class PiChildArgsTest(unittest.TestCase):
             with self.subTest(level=level):
                 self.assertIn("err", build("scout", thinking=level))
 
-    def test_prompt_file_and_task_are_required_strings(self) -> None:
-        self.assertIn("err", call("buildChildArgs", "scout", {"task": "x", "promptFile": ""}))
-        self.assertIn("err", call("buildChildArgs", "scout", {"task": 1, "promptFile": "/tmp/p"}))
+    def test_prompt_file_is_required(self) -> None:
+        self.assertIn("err", call("buildChildArgs", "scout", {"promptFile": ""}))
+
+    def test_child_stdin_keeps_the_brief_as_text(self) -> None:
+        # pi dispatches a prompt starting with "/" as a command, skill or template, and drops a blank one.
+        for task in ["/review the diff", "/skill:x", "--approve", "@/etc/passwd", "plain brief"]:
+            with self.subTest(task=task):
+                self.assertEqual(call("childStdin", task), {"ok": f"Task: {task}"})
+        for task in ["", "   \n\t", None, 1]:
+            with self.subTest(task=task):
+                self.assertIn("err", call("childStdin", task))
+
+    def test_extension_providers_fail_closed(self) -> None:
+        ext = ["acme", "anthropic"]
+        # A provider no extension touches passes for every role.
+        for role in ROLES:
+            self.assertNotIn("err", call("checkProviderReachable", role, "google", ext, None))
+        # Read-only roles never load extensions, so an extension provider is refused even with a list.
+        for role in READ_ONLY_ROLES:
+            with self.subTest(role=role):
+                result = call("checkProviderReachable", role, "anthropic", ext, ["/opt/acme.ts"])
+                self.assertIn("err", result)
+                self.assertIn("Pin models.", result["err"])
+        # Bash roles pass only when they load extensions back.
+        for role in BASH_ROLES:
+            with self.subTest(role=role):
+                for exts in (None, []):
+                    self.assertIn("err", call("checkProviderReachable", role, "acme", ext, exts))
+                self.assertNotIn("err", call("checkProviderReachable", role, "acme", ext, ["/opt/acme.ts"]))
 
 
 class PiPluginFilesTest(unittest.TestCase):

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { buildChildArgs, parseModel, ROLES, THINKING_LEVELS } from "./child-args.ts";
+import { buildChildArgs, checkProviderReachable, childStdin, parseModel, ROLES, THINKING_LEVELS } from "./child-args.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUTPUT_CAP = 50 * 1024;
@@ -70,18 +70,24 @@ function readOverrides(): Overrides {
 }
 
 // Past OUTPUT_CAP the whole text goes to a 0600 file and the result ends with its path, so a
-// review's findings or evidence past the cap stay readable.
+// review's findings or evidence past the cap stay readable. `complete` is false when that file could
+// not be written: the caller must not pass the prefix off as the whole answer.
 // ponytail: reports pile up in the OS temp dir until it is cleaned; prune here if that bites.
-async function capReport(role: string, text: string): Promise<string> {
-	if (Buffer.byteLength(text) <= OUTPUT_CAP) return text;
+async function capReport(role: string, text: string): Promise<{ text: string; complete: boolean }> {
+	if (Buffer.byteLength(text) <= OUTPUT_CAP) return { text, complete: true };
 	const head = Buffer.from(text).subarray(0, OUTPUT_CAP).toString().replace(/\uFFFD$/, "");
+	let dir: string | undefined;
 	try {
-		const full = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), "pilotfish-pi-report-")), `${role}.md`);
+		dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pilotfish-pi-report-"));
+		const full = path.join(dir, `${role}.md`);
 		await fs.promises.writeFile(full, text, { encoding: "utf-8", mode: 0o600 });
-		return `${head}\n\n[Output truncated at ${OUTPUT_CAP} bytes. Full report: ${full}]`;
+		return { text: `${head}\n\n[Output truncated at ${OUTPUT_CAP} bytes. Full report: ${full}]`, complete: true };
 	} catch (e) {
-		// A full or read-only temp dir must not cost the role's answer or hide a child's error.
-		return `${head}\n\n[Output truncated at ${OUTPUT_CAP} bytes; the full report could not be saved: ${(e as Error).message}]`;
+		if (dir) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+		return {
+			text: `${head}\n\n[Output truncated at ${OUTPUT_CAP} bytes; the rest is lost because the full report could not be saved: ${(e as Error).message}]`,
+			complete: false,
+		};
 	}
 }
 
@@ -140,10 +146,12 @@ export default function (pi: ExtensionAPI) {
 			}
 			// The parent's own model is passed as-is (no parsing: a custom id may end in ":high").
 			const parentModel = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
-			// No pre-check for providers only an extension supplies: pi has no exact test for "exists without
-			// extensions" (an extension may just re-point a built-in provider, or childExtensions may load it
-			// back), so the child's own "Unknown provider" error, with its stderr, is the answer.
 			const model = override ?? (parentModel ? `${parentModel.provider}/${parentModel.id}` : undefined);
+			const provider = override !== undefined ? parseModel(override).provider : parentModel?.provider;
+			if (provider) {
+				checkProviderReachable(params.role, provider, ctx.modelRegistry.getRegisteredProviderIds(), overrides.childExtensions);
+			}
+			const stdinText = childStdin(params.task); // refuses a blank brief before anything is created
 
 			let tmpDir: string | undefined;
 			try {
@@ -169,7 +177,7 @@ export default function (pi: ExtensionAPI) {
 				const code = await new Promise<number | null>((resolve, reject) => {
 					const proc = spawn(inv.command, inv.args, { cwd: ctx.cwd, shell: false, stdio: ["pipe", "pipe", "pipe"] });
 					proc.stdin.on("error", () => {}); // a child that exits early closes stdin; its exit code reports why
-					proc.stdin.end(params.task);
+					proc.stdin.end(stdinText);
 					let buf = "";
 					const line = (l: string) => {
 						let ev: any;
@@ -211,10 +219,12 @@ export default function (pi: ExtensionAPI) {
 				// Only a clean "stop" is an answer: "length" is a cut-off reply, "toolUse"/"pending"/"deferred" an unfinished turn.
 				const failed = code !== 0 || last?.stopReason !== "stop";
 				// The cap holds on both paths: a failed child can carry as much text as a finished one.
-				const text = await capReport(params.role, lastAssistantText(messages));
+				const { text, complete } = await capReport(params.role, lastAssistantText(messages));
 				if (failed) {
 					throw new Error(`pilotfish ${params.role} failed (exit ${code}, stop ${last?.stopReason ?? "none"}): ${last?.errorMessage ?? ""}\n${stderr.trim()}\n${text}`.trim());
 				}
+				// A finished role whose report could not be kept whole is an incomplete delivery, not a success.
+				if (!complete) throw new Error(`pilotfish ${params.role}: finished, but its report is incomplete. Free the temp directory and run it again.\n${text}`);
 				return { content: [{ type: "text", text: text || "(no output)" }], details: { role: params.role, model } };
 			} finally {
 				if (tmpDir) await fs.promises.rm(tmpDir, { recursive: true, force: true });
