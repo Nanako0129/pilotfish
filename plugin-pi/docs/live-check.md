@@ -21,6 +21,7 @@ One run, 2026-12-17, pi 1.10.0 on macOS, model `google-ai-ultra/gemini-3.5-flash
 | Long report | `scout` told to return a 61,000-byte file verbatim | The tool result was cut at 51,200 bytes and ended with the path of a 0600 file holding the full 60,999-byte answer |
 | Task on stdin | A task containing a marker string, `--approve` and `@/etc/passwd`; `ps -axww` sampled every second during the run | The scout did the task; the child process showed only `pi` in the process list and never the marker |
 | Provider an extension registers | Parent loads an extension registering `acmefake`; `models.scout = acmefake/acme-chat` | Refused before any child started, naming the provider and the fix |
+| Same, bash role with `childExtensions` | `models.executor = acmefake/acme-chat` and `childExtensions` listing the provider's own extension | Still refused before any child started (no exception for `childExtensions`) |
 | Brief starting with `/` | Task `/review README.md: …` | Reached the scout as text (`Task: ` prefix on stdin); it answered about the file |
 | Comment keys in `models` | `"_comment": ["pin", "reviewers"]` next to a real pin | Ignored; the scout ran |
 | Malformed `pilotfish.json` | Truncated JSON; `childExtensions` as a string | Both failed the call with an error naming the file |

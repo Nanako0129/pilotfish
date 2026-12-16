@@ -149,7 +149,7 @@ export default function (pi: ExtensionAPI) {
 			const model = override ?? (parentModel ? `${parentModel.provider}/${parentModel.id}` : undefined);
 			const provider = override !== undefined ? parseModel(override).provider : parentModel?.provider;
 			if (provider) {
-				checkProviderReachable(params.role, provider, ctx.modelRegistry.getRegisteredProviderIds(), overrides.childExtensions);
+				checkProviderReachable(params.role, provider, ctx.modelRegistry.getRegisteredProviderIds());
 			}
 			const stdinText = childStdin(params.task); // refuses a blank brief before anything is created
 
@@ -159,7 +159,6 @@ export default function (pi: ExtensionAPI) {
 				const promptFile = path.join(tmpDir, `prompt-${params.role}.md`);
 				await fs.promises.writeFile(promptFile, rolePrompt(params.role), { encoding: "utf-8", mode: 0o600 });
 				const args = buildChildArgs(params.role, {
-					task: params.task,
 					promptFile,
 					model: override,
 					parentModel: override === undefined ? parentModel : undefined,
@@ -224,7 +223,13 @@ export default function (pi: ExtensionAPI) {
 					throw new Error(`pilotfish ${params.role} failed (exit ${code}, stop ${last?.stopReason ?? "none"}): ${last?.errorMessage ?? ""}\n${stderr.trim()}\n${text}`.trim());
 				}
 				// A finished role whose report could not be kept whole is an incomplete delivery, not a success.
-				if (!complete) throw new Error(`pilotfish ${params.role}: finished, but its report is incomplete. Free the temp directory and run it again.\n${text}`);
+				// Its edits and commands already happened, so the message must not invite a blind rerun.
+				if (!complete) {
+					throw new Error(
+						`pilotfish ${params.role}: finished, but its report is incomplete (the rest could not be saved). ` +
+							`Anything it changed or ran has already taken effect: do not rerun it blindly; inspect the changes and this partial report.\n${text}`,
+					);
+				}
 				return { content: [{ type: "text", text: text || "(no output)" }], details: { role: params.role, model } };
 			} finally {
 				if (tmpDir) await fs.promises.rm(tmpDir, { recursive: true, force: true });

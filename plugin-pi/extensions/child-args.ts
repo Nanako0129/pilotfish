@@ -177,25 +177,18 @@ export function childStdin(task: unknown): string {
 }
 
 /**
- * Fail closed when the role's provider exists only through an extension: the child runs with
- * --no-extensions and would otherwise fuzzy-match another model or fall back to a built-in
- * endpoint, reporting success. A bash role that loads childExtensions is let through (the user named
- * what to load back; pilotfish cannot see inside it). Read-only roles never load extensions.
+ * Fail closed when an extension registers or changes the role's provider (pinned or the parent's):
+ * the child runs with --no-extensions and could fuzzy-match another model, or fall back to a
+ * built-in endpoint, and still report success. No exception for childExtensions: pilotfish cannot
+ * see which provider they bring back. Virtual models an extension adds to an untouched provider are
+ * not detected (pi's extension API does not expose them).
  * ponytail: also refuses an extension that only re-points a built-in provider; that is the chosen cost.
  */
-export function checkProviderReachable(
-	role: string,
-	provider: string,
-	extensionProviders: readonly string[],
-	childExtensions?: string[] | null,
-): void {
+export function checkProviderReachable(role: string, provider: string, extensionProviders: readonly string[]): void {
 	if (!extensionProviders.includes(provider)) return;
-	const loadsExtensions = ROLE_TOOLS[role as Role]?.includes("bash") && (childExtensions?.length ?? 0) > 0;
-	if (loadsExtensions) return;
 	throw new Error(
 		`pilotfish: ${role} would run on provider "${provider}", which an extension registers or changes, but ` +
 			`roles run without extensions, so it could reach a different model or endpoint. Pin models.${role} ` +
-			`in pilotfish.json to a model of a provider no extension touches` +
-			(ROLE_TOOLS[role as Role]?.includes("bash") ? ", or load that extension through childExtensions." : "."),
+			`in pilotfish.json to a model of a provider no extension touches.`,
 	);
 }

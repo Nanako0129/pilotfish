@@ -69,12 +69,12 @@ def call(fn: str, *args):
     return json.loads(proc.stdout)
 
 
-def build(role: str, task: str = "do it", **opts):
+def build(role: str, **opts):
     # Shell roles refuse an unset childExtensions; default to an explicit [] unless a test unsets it.
     opts.setdefault("childExtensions", [])
     if opts["childExtensions"] is UNSET:
         del opts["childExtensions"]
-    return call("buildChildArgs", role, {"task": task, "promptFile": "/tmp/p/prompt.md", **opts})
+    return call("buildChildArgs", role, {"promptFile": "/tmp/p/prompt.md", **opts})
 
 
 UNSET = object()
@@ -119,14 +119,6 @@ class PiChildArgsTest(unittest.TestCase):
                 self.assertTrue({"codemode", "tool_search"}.isdisjoint(tools))
                 self.assertFalse([t for t in tools if "*" in t or t.startswith(("mcp__", "+", "-"))])
                 self.assertEqual(argv[argv.index("--exclude-tools") + 1], "mcp__*")  # bare: spawned with shell:false
-
-    def test_task_never_enters_argv(self) -> None:
-        # The task goes to the child's stdin (pilotfish.ts): not in the process list, no ARG_MAX, literal.
-        for task in ["--approve", "@/etc/passwd", "-e /tmp/evil.ts", "--tools bash", "secret brief"]:
-            with self.subTest(task=task):
-                argv = build("executor", task)["ok"]
-                self.assertEqual(argv, expected_argv("executor"))
-                self.assertFalse([a for a in argv if task in a])
 
     def test_child_extensions_are_absolute_and_outside_the_plugin(self) -> None:
         for role in BASH_ROLES:
@@ -230,21 +222,13 @@ class PiChildArgsTest(unittest.TestCase):
 
     def test_extension_providers_fail_closed(self) -> None:
         ext = ["acme", "anthropic"]
-        # A provider no extension touches passes for every role.
         for role in ROLES:
-            self.assertNotIn("err", call("checkProviderReachable", role, "google", ext, None))
-        # Read-only roles never load extensions, so an extension provider is refused even with a list.
-        for role in READ_ONLY_ROLES:
             with self.subTest(role=role):
-                result = call("checkProviderReachable", role, "anthropic", ext, ["/opt/acme.ts"])
+                # A provider no extension touches passes; one an extension touches is refused for every role.
+                self.assertNotIn("err", call("checkProviderReachable", role, "google", ext))
+                result = call("checkProviderReachable", role, "anthropic", ext)
                 self.assertIn("err", result)
                 self.assertIn("Pin models.", result["err"])
-        # Bash roles pass only when they load extensions back.
-        for role in BASH_ROLES:
-            with self.subTest(role=role):
-                for exts in (None, []):
-                    self.assertIn("err", call("checkProviderReachable", role, "acme", ext, exts))
-                self.assertNotIn("err", call("checkProviderReachable", role, "acme", ext, ["/opt/acme.ts"]))
 
 
 class PiPluginFilesTest(unittest.TestCase):
