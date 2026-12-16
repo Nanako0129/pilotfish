@@ -46,7 +46,10 @@ def _node_loads_ts() -> bool:
     if shutil.which("node") is None:
         return False
     out = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip().lstrip("v")
-    major, minor = (int(x) for x in out.split(".")[:2])
+    try:
+        major, minor = (int(x) for x in out.split(".")[:2])
+    except ValueError:  # a broken shim prints nothing usable: skip, do not take the module down
+        return False
     return (major, minor) >= (23, 6) or (major == 22 and minor >= 18)
 
 
@@ -54,7 +57,7 @@ NODE_LOADS_TS = _node_loads_ts()
 
 
 def call(fn: str, *args):
-    """Run an export of child-args.ts under node (24 strips the TS types natively)."""
+    """Run an export of child-args.ts under a node that strips TS types natively (22.18+ or 23.6+)."""
     if not NODE_LOADS_TS:
         # Only the argv tests need node; the file and parity checks still run without it.
         raise unittest.SkipTest("the plugin-pi argv tests need a node that loads .ts files (22.18+ or 23.6+)")

@@ -39,7 +39,7 @@ Check and remove: `pi list`, `pi remove "$PWD/pilotfish/plugin-pi"`. Start a new
 
 ## Models and the override file
 
-A role runs on the parent session's model (which must be in pi's model registry) and thinking level unless `~/.pi/agent/pilotfish.json` (under `--agent-dir`/`PI_CODING_AGENT_DIR` if set) says otherwise. The file is read on every call.
+A role runs on the parent session's model and thinking level unless `~/.pi/agent/pilotfish.json` (under `--agent-dir`/`PI_CODING_AGENT_DIR` if set) says otherwise. The file is read on every call.
 
 ```json
 {
@@ -48,7 +48,7 @@ A role runs on the parent session's model (which must be in pi's model registry)
 }
 ```
 
-- `models.<role>` must be an exact `provider/id[:level]` that exists in pi's model catalogue (`pi --list-models`); the child gets `--provider` and `--model`. A pattern such as `sonnet` or `anthropic/opus` is rejected before any child starts, so an override cannot resolve to a different model. A provider that an extension registers is rejected too, since roles run without extensions. A trailing `:level` is a thinking level only if it is one of `off, minimal, low, medium, high, xhigh, max`; otherwise the colon belongs to the id. A level in the file beats the `thinking` argument of a call, because the policy has the main session pass `thinking` on every call; without a level in the file, the call's `thinking` applies, and without either, the parent's level. A key in `models` that is not a role name fails the call.
+- `models.<role>` must be an exact `provider/id[:level]` that exists in pi's model catalogue (`pi --list-models`); the child gets `--provider` and `--model`. A pattern such as `sonnet` or `anthropic/opus` is rejected before any child starts, so an override cannot resolve to a different model. A provider that an extension registers is rejected too, since roles run without extensions. A trailing `:level` is a thinking level only if it is one of `off, minimal, low, medium, high, xhigh, max`; otherwise the colon belongs to the id. A level in the file beats the `thinking` argument of a call, because the policy has the main session pass `thinking` on every call; without a level in the file, the call's `thinking` applies; with neither, a pinned model gets pi's own level for that model (per-model settings, then the default), not the parent's. A key in `models` that is not a role name fails the call; keys starting with `_` or `$` are ignored.
 - Nothing is hard-coded about model ids. A missing file means no model overrides, and no `childExtensions` choice, so the bash-capable roles refuse to start until you make one (next section). A malformed file makes the call fail with an error naming the file.
 
 ## What the child process is
@@ -84,7 +84,7 @@ Any role with `bash` can change files that later children read, such as `pilotfi
 - **Large tasks.** The task travels in argv, so the OS argument limit (`ARG_MAX`) caps its size. Accepted; if it bites, pass the task on stdin.
 - **Long reports.** A role's answer over 50 KiB is cut in the tool result; the full text is saved to a 0600 file in the OS temp directory and the result ends with its path, so nothing is lost. Those files stay until the temp directory is cleaned.
 - **Orphaned child.** If the parent pi dies mid-call the child can keep running. The call aborts with SIGTERM then SIGKILL on the tool's abort signal only. Deferred.
-- **Parent model unreachable under `--no-extensions`.** A parent model registered by an extension provider cannot be used by the child. Set `models.<role>` to a built-in provider model.
+- **Parent model unreachable under `--no-extensions`.** A parent model whose provider an extension registers cannot be used by the child, so the call fails before any child starts and names `models.<role>` as the fix. Set it to a built-in or models.json model.
 - **Dropped features.** No parallel or chain mode (single dispatch; sibling calls in one message run in parallel by pi's default), no worktree isolation, no resume, no start-up model-floor warning, no background launch.
 
 ## Layout
