@@ -18,6 +18,7 @@ One run, 2026-12-17, pi 1.10.0 on macOS, model `google-ai-ultra/gemini-3.5-flash
 | Model override | `pilotfish.json` `models.scout` | `google-ai-ultra/flash` rejected before any child started; `google-ai-ultra/gemini-3.5-flash-lite:low` ran |
 | Override on an extension provider | Parent loads an extension registering provider `acmefake`; `models.scout = acmefake/acme-chat` | Rejected before any child started, naming the provider; a built-in override still ran |
 | Cut-off reply | A temporary `modelOverrides` `maxTokens: 150` on the model, `scout` given a long task | The child exited 0 with its last message on `length`; the call failed with `pilotfish scout failed (exit 0, stop length)` |
+| Shell role without a `childExtensions` choice | No `pilotfish.json`; then `[]`; then one extension that writes a marker | `verifier` refused with the remedy while `scout` ran; with `[]` it ran; with the extension it ran and the marker appeared |
 | Malformed `pilotfish.json` | Truncated JSON; `childExtensions` as a string | Both failed the call with an error naming the file |
 
 Not checked live: abort (Escape) while a child runs, the thinking level the child actually used, Windows, and any provider other than `google-ai-ultra`.

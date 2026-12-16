@@ -30,7 +30,7 @@ const Params = Type.Object({
 
 interface Overrides {
 	models: Record<string, string>;
-	childExtensions: string[];
+	childExtensions?: string[]; // undefined = never set; bash-capable roles then refuse (child-args.ts)
 }
 
 // Read on every call so an edit applies without /reload. Missing file = no overrides; a malformed one throws.
@@ -40,7 +40,7 @@ function readOverrides(): Overrides {
 	try {
 		raw = fs.readFileSync(file, "utf-8");
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return { models: {}, childExtensions: [] };
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return { models: {} };
 		throw e;
 	}
 	let cfg: any;
@@ -56,8 +56,10 @@ function readOverrides(): Overrides {
 	if (!isObject(models) || !Object.values(models).every((v) => typeof v === "string")) {
 		throw bad('"models" must be an object of "<role>": "provider/id[:level]" strings');
 	}
-	const childExtensions = cfg.childExtensions ?? [];
-	if (!Array.isArray(childExtensions)) throw bad('"childExtensions" must be an array of absolute paths');
+	const childExtensions = cfg.childExtensions ?? undefined; // JSON null = not set, like a missing key
+	if (childExtensions !== undefined && !Array.isArray(childExtensions)) {
+		throw bad('"childExtensions" must be an array of absolute paths');
+	}
 	return { models, childExtensions };
 }
 

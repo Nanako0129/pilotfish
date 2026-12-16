@@ -48,8 +48,11 @@ export interface ChildOptions {
 	/** The parent session's own model, passed through unparsed. Ignored when `model` is set. */
 	parentModel?: { provider: string; id: string };
 	thinking?: string;
-	/** Absolute paths of extensions to load; honoured for bash-capable roles only. */
-	childExtensions?: string[];
+	/**
+	 * Absolute paths of extensions to load; honoured for bash-capable roles only. Unset (undefined
+	 * or null) means the user never chose, and a bash-capable role then refuses to start.
+	 */
+	childExtensions?: string[] | null;
 }
 
 // Loading pilotfish itself in a child would put the main-session policy into a leaf.
@@ -147,7 +150,17 @@ export function buildChildArgs(role: string, opts: ChildOptions): string[] {
 
 	// Extensions can lift the allowlist, so read-only roles never get one.
 	if (tools.includes("bash")) {
-		for (const entry of opts.childExtensions ?? []) args.push("-e", checkExtension(entry));
+		// Fail closed: --no-extensions drops the main session's safety gates (a hard-rules
+		// extension, say), so a shell role starts only once the user has named what to load back,
+		// or said [] to run without them.
+		if (opts.childExtensions == null) {
+			throw new Error(
+				`pilotfish: ${role} runs bash without your main-session extensions. Set "childExtensions" in ` +
+					`<agent-dir>/pilotfish.json: absolute paths of the safety extensions to load (a hard-rules gate, ` +
+					`for example), or [] to run ${role} without any.`,
+			);
+		}
+		for (const entry of opts.childExtensions) args.push("-e", checkExtension(entry));
 	}
 
 	// `--` ends option parsing and the `Task: ` prefix keeps a task that starts

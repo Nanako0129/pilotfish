@@ -49,7 +49,7 @@ A role runs on the parent session's model and thinking level unless `~/.pi/agent
 ```
 
 - `models.<role>` must be an exact `provider/id[:level]` that exists in pi's model catalogue (`pi --list-models`); the child gets `--provider` and `--model`. A pattern such as `sonnet` or `anthropic/opus` is rejected before any child starts, so an override cannot resolve to a different model. A provider that an extension registers is rejected too, since roles run without extensions. A trailing `:level` is a thinking level only if it is one of `off, minimal, low, medium, high, xhigh, max`; otherwise the colon belongs to the id. A level in the file beats the `thinking` argument of a call, because the policy has the main session pass `thinking` on every call; without a level in the file, the call's `thinking` applies.
-- Nothing is hard-coded about model ids. A missing file means no overrides; a malformed file makes the call fail with the parse error.
+- Nothing is hard-coded about model ids. A missing file means no model overrides, and no `childExtensions` choice, so the bash-capable roles refuse to start until you make one (next section). A malformed file makes the call fail with an error naming the file.
 
 ## What the child process is
 
@@ -74,7 +74,7 @@ Any role with `bash` can change files that later children read, such as `pilotfi
 
 ## `childExtensions` are trusted code
 
-`--no-extensions` also drops your own safety extensions (a hard-rules gate, for example) from the child. `childExtensions` loads the ones you name back, with `-e`, and only into the bash-capable roles (`verifier`, `mech-executor`, `executor`, `security-executor`); the read-only roles never get one. Entries must be absolute paths; relative paths, `builtin:*` and anything inside a copy of the `pilotfish-pi` package (this one, another worktree or a clone, found by its `package.json`) throw. A listed extension is code that runs with the child's rights and can change its tool set (`setActiveTools`, tool overrides), so list only code you trust.
+`--no-extensions` also drops your own safety extensions (a hard-rules gate, for example) from the child. So the bash-capable roles (`verifier`, `mech-executor`, `executor`, `security-executor`) fail closed: until `childExtensions` is set in `pilotfish.json` they refuse to start, and the error says what to set. List the safety extensions to load back with `-e`, or set `[]` to run those roles without any. The read-only roles never get an extension and are not affected. Entries must be absolute paths; relative paths, `builtin:*` and anything inside a copy of the `pilotfish-pi` package (this one, another worktree or a clone, found by its `package.json`) throw. A listed extension is code that runs with the child's rights and can change its tool set (`setActiveTools`, tool overrides), so list only code you trust.
 
 ## Accepted and deferred
 

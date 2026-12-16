@@ -56,7 +56,14 @@ def call(fn: str, *args):
 
 
 def build(role: str, task: str = "do it", **opts):
+    # Shell roles refuse an unset childExtensions; default to an explicit [] unless a test unsets it.
+    opts.setdefault("childExtensions", [])
+    if opts["childExtensions"] is UNSET:
+        del opts["childExtensions"]
     return call("buildChildArgs", role, {"task": task, "promptFile": "/tmp/p/prompt.md", **opts})
+
+
+UNSET = object()
 
 
 def frontmatter(path: Path) -> dict[str, str]:
@@ -132,6 +139,18 @@ class PiChildArgsTest(unittest.TestCase):
             (Path(copy) / "package.json").write_text('{"name": "pilotfish-pi"}', encoding="utf-8")
             (Path(copy) / "extensions").mkdir()
             self.assertIn("err", build("executor", childExtensions=[str(Path(copy) / "extensions" / "pilotfish.ts")]))
+
+    def test_shell_roles_refuse_unset_child_extensions(self) -> None:
+        for role in BASH_ROLES:
+            with self.subTest(role=role):
+                for unset in (UNSET, None):
+                    result = build(role, childExtensions=unset)
+                    self.assertIn("err", result)
+                    self.assertIn('Set "childExtensions" in', result["err"])  # the remedy, not any error naming the key
+                self.assertNotIn("-e", build(role, childExtensions=[])["ok"])
+        for role in READ_ONLY_ROLES:
+            with self.subTest(role=role):
+                self.assertEqual(build(role, childExtensions=UNSET)["ok"], expected_argv(role))
 
     def test_malformed_tool_lists_throw(self) -> None:
         self.assertEqual(call("validateTools", ["read", "bash"]), {"ok": ["read", "bash"]})
