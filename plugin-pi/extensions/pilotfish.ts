@@ -140,6 +140,8 @@ export default function (pi: ExtensionAPI) {
 					childExtensions: overrides.childExtensions,
 				});
 				const inv = piInvocation(args);
+				// A cancel that arrived while the prompt file was written must stop the launch, not kill it after.
+				if (signal?.aborted) throw new Error(`pilotfish ${params.role}: cancelled before launch`);
 
 				const messages: any[] = [];
 				let stderr = "";
@@ -189,7 +191,13 @@ export default function (pi: ExtensionAPI) {
 				if (failed) {
 					throw new Error(`pilotfish ${params.role} failed (exit ${code}, stop ${last?.stopReason ?? "none"}): ${last?.errorMessage ?? ""}\n${stderr.trim()}\n${text}`.trim());
 				}
-				if (Buffer.byteLength(text) > OUTPUT_CAP) text = `${Buffer.from(text).subarray(0, OUTPUT_CAP).toString().replace(/\uFFFD$/, "")}\n\n[Output truncated at ${OUTPUT_CAP} bytes.]`;
+				if (Buffer.byteLength(text) > OUTPUT_CAP) {
+					// Keep the whole report readable: a review's findings or evidence can sit past the cap.
+					// ponytail: reports pile up in the OS temp dir until it is cleaned; prune here if that bites.
+					const full = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), "pilotfish-pi-report-")), `${params.role}.md`);
+					await fs.promises.writeFile(full, text, { encoding: "utf-8", mode: 0o600 });
+					text = `${Buffer.from(text).subarray(0, OUTPUT_CAP).toString().replace(/\uFFFD$/, "")}\n\n[Output truncated at ${OUTPUT_CAP} bytes. Full report: ${full}]`;
+				}
 				return { content: [{ type: "text", text: text || "(no output)" }], details: { role: params.role, model } };
 			} finally {
 				if (tmpDir) await fs.promises.rm(tmpDir, { recursive: true, force: true });

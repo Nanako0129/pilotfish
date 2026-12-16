@@ -81,6 +81,7 @@ Any role with `bash` can change files that later children read, such as `pilotfi
 - **`read` has no path scope.** A read-only role can read `~/.ssh` or pi's `auth.json`. Accepted; the policy does not claim otherwise.
 - **`!command` keys run again per child.** An API key configured as a `!command` re-runs for every child. Accepted.
 - **Large tasks.** The task travels in argv, so the OS argument limit (`ARG_MAX`) caps its size. Accepted; if it bites, pass the task on stdin.
+- **Long reports.** A role's answer over 50 KiB is cut in the tool result; the full text is saved to a 0600 file in the OS temp directory and the result ends with its path, so nothing is lost. Those files stay until the temp directory is cleaned.
 - **Orphaned child.** If the parent pi dies mid-call the child can keep running. The call aborts with SIGTERM then SIGKILL on the tool's abort signal only. Deferred.
 - **Parent model unreachable under `--no-extensions`.** A parent model registered by an extension provider cannot be used by the child. Set `models.<role>` to a built-in provider model.
 - **Dropped features.** No parallel or chain mode (single dispatch; sibling calls in one message run in parallel by pi's default), no worktree isolation, no resume, no start-up model-floor warning, no background launch.
