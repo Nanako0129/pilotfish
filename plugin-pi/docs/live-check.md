@@ -16,6 +16,7 @@ One run, 2026-12-17, pi 1.10.0 on macOS, model `google-ai-ultra/gemini-3.5-flash
 | `childExtensions` scope | An extension that writes a marker when loaded | Loaded for `verifier`, not for `scout`. Its own tools did not appear in the child: `--tools` filters them |
 | Role outside the enum | Main asked to pass role `../x` | Rejected by pi's schema validation |
 | Model override | `pilotfish.json` `models.scout` | `google-ai-ultra/flash` rejected before any child started; `google-ai-ultra/gemini-3.5-flash-lite:low` ran |
+| Override on an extension provider | Parent loads an extension registering provider `acmefake`; `models.scout = acmefake/acme-chat` | Rejected before any child started, naming the provider; a built-in override still ran |
 | Cut-off reply | A temporary `modelOverrides` `maxTokens: 150` on the model, `scout` given a long task | The child exited 0 with its last message on `length`; the call failed with `pilotfish scout failed (exit 0, stop length)` |
 | Malformed `pilotfish.json` | Truncated JSON; `childExtensions` as a string | Both failed the call with an error naming the file |
 

@@ -113,6 +113,11 @@ export default function (pi: ExtensionAPI) {
 				if (!ctx.modelRegistry.find(provider, id)) {
 					throw new Error(`pilotfish: models.${params.role} in pilotfish.json is not an exact model: ${JSON.stringify(override)}. Run \`pi --list-models\` for the exact provider/id.`);
 				}
+				// A child runs with --no-extensions, so a provider an extension registered does not exist there.
+				// ponytail: also refuses an extension that re-registers a built-in provider name; split them if that bites.
+				if (ctx.modelRegistry.getRegisteredProviderIds().includes(provider)) {
+					throw new Error(`pilotfish: models.${params.role} in pilotfish.json uses provider "${provider}", which an extension registers; roles run without extensions. Pin a built-in or models.json provider.`);
+				}
 			}
 			// The parent's own model is passed as-is (no parsing: a custom id may end in ":high").
 			const parentModel = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;

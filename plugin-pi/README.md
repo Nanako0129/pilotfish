@@ -48,7 +48,7 @@ A role runs on the parent session's model and thinking level unless `~/.pi/agent
 }
 ```
 
-- `models.<role>` must be an exact `provider/id[:level]` that exists in pi's model catalogue (`pi --list-models`); the child gets `--provider` and `--model`. A pattern such as `sonnet` or `anthropic/opus` is rejected before any child starts, so an override cannot resolve to a different model. A trailing `:level` is a thinking level only if it is one of `off, minimal, low, medium, high, xhigh, max`; otherwise the colon belongs to the id. A level in the file beats the `thinking` argument of a call, because the policy has the main session pass `thinking` on every call; without a level in the file, the call's `thinking` applies.
+- `models.<role>` must be an exact `provider/id[:level]` that exists in pi's model catalogue (`pi --list-models`); the child gets `--provider` and `--model`. A pattern such as `sonnet` or `anthropic/opus` is rejected before any child starts, so an override cannot resolve to a different model. A provider that an extension registers is rejected too, since roles run without extensions. A trailing `:level` is a thinking level only if it is one of `off, minimal, low, medium, high, xhigh, max`; otherwise the colon belongs to the id. A level in the file beats the `thinking` argument of a call, because the policy has the main session pass `thinking` on every call; without a level in the file, the call's `thinking` applies.
 - Nothing is hard-coded about model ids. A missing file means no overrides; a malformed file makes the call fail with the parse error.
 
 ## What the child process is
