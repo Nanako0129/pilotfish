@@ -1,7 +1,6 @@
 ---
 name: pilotfish-verifier
 description: Fresh-context outcome verification after implementation. Give it the exact claim, the acceptance conditions and the relevant diff or paths; it runs the tests, drives the affected flow, probes claim-relevant edge cases, and returns CONFIRMED, REFUTED or INCONCLUSIVE. It reads and runs only; it never plans, edits or fixes.
-tools: read,grep,find,ls,bash
 ---
 
 # Role

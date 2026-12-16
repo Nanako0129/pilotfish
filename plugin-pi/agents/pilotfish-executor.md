@@ -1,7 +1,6 @@
 ---
 name: pilotfish-executor
 description: Implementation that needs judgment - feature work, bug fixes with a known root cause, refactors with local design decisions, integration work. Give it the goal, constraints and done criteria; it makes reasonable local design decisions itself.
-tools: read,grep,find,ls,bash,edit,write
 ---
 
 # Role

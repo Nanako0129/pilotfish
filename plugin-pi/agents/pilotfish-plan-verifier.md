@@ -1,7 +1,6 @@
 ---
 name: pilotfish-plan-verifier
 description: Read-only fresh-context review of one stable Plan envelope or one execution slice before approval. Returns bare READY or a structured REVISE. It never executes, writes or fixes.
-tools: read,grep,find,ls
 ---
 
 # Role

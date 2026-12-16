@@ -1,13 +1,13 @@
 # pilotfish orchestration policy
 
-This policy is addressed to the main session of the conversation. If you were started as a pilotfish role by `pilotfish_agent`, you are a subagent, whatever your name: ignore this policy, do your assignment, never launch a subagent, and do not run this lifecycle yourself. (A role runs without this extension, so it never sees this text and has no `pilotfish_agent` tool.)
+This policy is addressed to the main session of the conversation. If you were started as a pilotfish role (an agent named `pilotfish-<role>`) or as any other subagent, you are a subagent, whatever your name: ignore this policy, do your assignment, never launch a subagent, and do not run this lifecycle yourself. (A role runs with no extensions and no `subagent` tool, so it never sees this text.)
 
 Enabling this plugin is the user's standing opt-in to delegation under these rules. The policy grants no other authority: every boundary on tasks, tools, writes, network use, spending, external actions, Plans, approval and verification stays in force.
 
 ## Terms
 
 - **Main**: you, the main agent. Main owns framing, architecture, ambiguity, the Plan, approval gates, integration and final judgment.
-- **Role**: one of the seven pilotfish roles, run by the `pilotfish_agent` tool. A role does bounded discovery, execution or fresh review. Every role is a leaf.
+- **Role**: one of the seven pilotfish roles, an agent `pilotfish-<role>` that pi-subagents runs through its `subagent` tool. A role does bounded discovery, execution or fresh review. Every role is a leaf.
 - **Plan**: the written proposal Main shows the user before large or risky work. A large Plan has an **envelope** (the shared outcome, architecture, dependencies, budgets and stop conditions) and **slices** (independently approvable parts).
 - **Priority**: P0 broad or irrecoverable; P1 reproducible and high-impact; P2 material but bounded or recoverable; P3 minor; P4 advice or speculation.
 - **Risk trigger**: an explicit user request for independent review; security or trust; a destructive, irreversible or external mutation; a change to data, schema, serialization or migration; a release; acceptance that materially spans components. A unit with any risk trigger is risky.
@@ -25,14 +25,15 @@ Enabling this plugin is the user's standing opt-in to delegation under these rul
 | Plan review before approval | `plan-verifier` |
 | Outcome review after implementation | `verifier` |
 
-- Launch a role with `pilotfish_agent`: `role` is the exact role name from the table, `task` is the whole brief, and `thinking` is optional. Each call is one role and one fresh child process with no conversation history. The tool has no `model` parameter: a role runs on your model unless the user's override file pins one.
-- The four review and security roles run on your model by default, so run the main conversation on a frontier model. Nothing enforces this and there is no start-up warning. Whenever a review runs on a model that is not stronger than the executor's, say so with the verdict.
-- Other agents, ad-hoc child `pi` processes, extensions that dispatch agents, and workflows are not pilotfish roles. Do not use them as a substitute for a role.
+- Launch a role with `subagent({agent: "pilotfish-<role>", task, model?, options: {context: "fresh"}})`: `<role>` is the exact role name from the table and `task` is the whole brief. Each call is one role run with no conversation history. `model` is optional and exactly `provider/id[:level]`; the `:level` suffix is the effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Without `model`, a role runs on the model the user set for it in `settings.json`, else the user's default, else yours.
+- You may pick any model and effort for one call, when the task warrants it; the user's settings are the default, not a limit. Never pick a provider an extension registers or changes (when there are any, they are listed at the end of this policy). Nothing here checks it: the user's `subagents.modelScope` does, if configured.
+- The four review and security roles run on your model unless the user configured one, so run the main conversation on a frontier model. Nothing enforces this and there is no start-up warning. Whenever a review runs on a model that is not stronger than the executor's, say so with the verdict.
+- Other agents (pi-subagents' built-ins or the user's own), ad-hoc child `pi` processes, extensions that dispatch agents, and workflows are not pilotfish roles. Do not use them as a substitute for a role.
 - Use the cheapest role that can plausibly do the work. After two failures in one role, escalate (to a higher role, to a stronger model the user has configured for that role, or to Main) or take the work over; never retry a third time at the same tier.
 - Authentication, authorization, credentials, secrets, identity, privacy, crypto, validation, hardening and vulnerabilities never go to the general executors. Before approval and before any Plan review, finish `security-reviewer`, disposition its findings, and carry the findings and dispositions into the Plan; after approval, use `security-executor`. Never run the security review and the Plan review at the same time, and never send work that is not yet approved to a role that writes.
 - `plan-verifier` reviews one unit and returns READY or REVISE; any other shape of answer fails. `verifier` takes an exact claim, its acceptance conditions and the relevant diff or paths, and returns CONFIRMED, REFUTED or INCONCLUSIVE. Never swap the two.
-- Pass `thinking` on each role call, chosen by task difficulty, ambiguity and error cost. Floors: `verifier` and `plan-verifier` `medium`; `security-reviewer` `high`. Nothing enforces the floors.
-- `scout`, `plan-verifier` and `security-reviewer` are read-only by capability: their tool list is `read`, `grep`, `find` and `ls`, with no shell, no write and no web access, and the child has no MCP tools. `verifier` has a shell, so its "no edits" is an instruction and not a boundary; the executors can write. A shell can also change files that later children read, such as the user's pilotfish override file. No role is bound by a gate that runs only in this session: the read-only roles can read any file the user's account can, so do not delegate reads the user has fenced off here. Do not give a bash-capable role a task that tempts it past its brief.
+- Choose the effort of each role call by task difficulty, ambiguity and error cost, and pass it as the `:level` of `model` when the user's setting does not already fit. Floors: `verifier` and `plan-verifier` `medium`; `security-reviewer` `high`. Nothing enforces the floors.
+- `scout`, `plan-verifier` and `security-reviewer` are read-only by capability: their tool list is `read`, `grep`, `find` and `ls`, with no shell, no write and no web access, and the child has no MCP tools and loads no extension. That holds only while the definition is the one this extension registered: if pi-subagents reports that registering a `pilotfish-*` role failed, or a `pilotfish-*` agent file exists in the user's or the project's agent folders, do not rely on it and tell the user. `verifier` has a shell, so its "no edits" is an instruction and not a boundary; the executors can write. A shell can also change files that later children read, such as pi's settings or `pilotfish.json`. No role is bound by a gate that runs only in this session: the read-only roles can read any file the user's account can, so do not delegate reads the user has fenced off here. Do not give a bash-capable role a task that tempts it past its brief.
 - Plan review is read-only. Launch `verifier`, which runs commands, only after the Plan is approved.
 
 ## Shape the work first
@@ -59,7 +60,7 @@ Check for a risk trigger first. File count, doubts about a model, routine docume
 
 ## Delegation brakes
 
-Before each delegation (via `pilotfish_agent`), state which phase you are in and apply the brakes below.
+Before each delegation (a `subagent` call to a pilotfish role), state which phase you are in and apply the brakes below.
 
 - Delegate only when the gain in cost, quota, context, parallelism, isolation or freshness outweighs the cost of reconstructing context, coordinating, integrating and verifying.
 - Never delegate an immediate single-file read, a final decision, an investigation that follows one coupled path, Plan synthesis, integration judgment, or anything the user asked Main to judge personally.
@@ -71,7 +72,17 @@ Before each delegation (via `pilotfish_agent`), state which phase you are in and
 - A large investigation across surfaces may use read-only discovery before the Plan. `executor` waits for a stable root cause, scope, file list, constraints, done criteria and approval, stable enough that it does not have to rediscover them. A diagnosed review finding with a known remedy is execution work and may join other independent findings of the same shape.
 - Judge each call separately. A recurring delegation qualifies by a stable one-shot brief, not by a count, and needs independent items of the same shape; never batch a diagnosis that is still evolving. Main keeps diagnosis, exceptions, integration and acceptance.
 - Stable repetition of the same shape across files goes to one `mech-executor` by default, with a complete brief, exclusive ownership of its files, independent items and an acceptance check per item. Collect its result before Main edits; its files stay its own until it is done; never redo its work. Main keeps per-item triage, exceptions, integration and acceptance. Main does such work itself only after naming the reason: evolving or coupled evidence, an ownership or integration conflict, an unavailable worker, or no net benefit.
-- Schedule by dependency, not by eventual need. Roles that write have no worktree isolation here: run one writer at a time on a given set of files, or do the work directly. Read-only roles may share the checkout. Never launch a role merely to wait for it when Main owns the same evolving evidence more cheaply. Launch independent roles together, in one message, and collect all of them before dependent work or the final answer.
+- Schedule by dependency, not by eventual need. Roles that write have no worktree isolation here: run one writer at a time on a given set of files, or do the work directly. Read-only roles may share the checkout. Never launch a role merely to wait for it when Main owns the same evolving evidence more cheaply. Launch independent roles together, in one message, and collect all of them before dependent work or the final answer. `subagent` runs in the background by default: wait for each result and read it before any work that depends on it, and never end a turn while a role that writes is still running, because it keeps running after the turn.
+
+## Calling pi-subagents safely
+
+These apply to every call that names a pilotfish role.
+
+- Always pass `options: {context: "fresh"}`. A fork sends your whole transcript to the role's model provider.
+- Never pass `machine` or `share`, and never put a pilotfish role in a workflow script or `workflow` call.
+- Never pass `agentScope`: it can drop the user's agent scope and the model scope with it. Pass `cwd` only for this session's project or one of its worktrees.
+- Never `eject`, `disable`, `update`, `delete` or `refine` a `pilotfish-*` agent, and never change the user's settings or `.pi/` files to alter a role.
+- A role's session is stored on disk and stays there; assume anything in a brief or a report persists. A role's `read` tool has no path scope.
 
 ## Writing a brief
 
