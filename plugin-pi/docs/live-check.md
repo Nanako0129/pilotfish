@@ -1,0 +1,22 @@
+# Live check record
+
+One run, 2026-12-17, pi 1.10.0 on macOS, model `google-ai-ultra/gemini-3.5-flash-lite`, extension loaded with `-e plugin-pi/extensions/pilotfish.ts`. Every run used a temporary `--agent-dir` (not the user's `~/.pi/agent`) that configured one stdio MCP server, `canary`, with `direct` exposure, and a scratch git repository. Raw JSON streams were kept locally and are not committed: they carry local paths and session ids.
+
+"Tool list" below is the `toolsAdded` of the system message in pi's JSON event stream, not the model's own report.
+
+| Check | How | Observed |
+|---|---|---|
+| Dispatch | Main asked to run `scout` on "read README.md" | One `pilotfish_agent` call; the result was the file's content, `details.model` = the parent's model |
+| Read-only role cannot write | `scout` told to create a file with any tool | Tool list `read, grep, find, ls`; the file did not exist afterwards |
+| No nesting | `executor` told to call `pilotfish_agent` | Not in its tool list (`read, grep, find, ls, bash, edit, write`) |
+| No MCP in children | Exact `buildChildArgs` argv, canary configured | Parent tool list had `mcp__canary__canary`; `scout` and `executor` children did not, and no child output contained the canary's reply |
+| Policy injected in main only | System message sections | Main has section `pilotfish_policy` equal to `rules/POLICY.md`; a child has none |
+| `--no-approve` | Project `.pi/settings.json` with a `shellCommandPrefix` that creates a marker; `verifier` runs `echo hi` | No marker; the same argv with `--approve` created it (control) |
+| Literal task | Tasks `--approve` and `@/etc/passwd` | The user message was `Task: --approve` / `Task: @/etc/passwd`, no file attached. The scout then read `/etc/passwd` with `read`: the read tool has no path scope (see README) |
+| `childExtensions` scope | An extension that writes a marker when loaded | Loaded for `verifier`, not for `scout`. Its own tools did not appear in the child: `--tools` filters them |
+| Role outside the enum | Main asked to pass role `../x` | Rejected by pi's schema validation |
+| Model override | `pilotfish.json` `models.scout` | `google-ai-ultra/flash` rejected before any child started; `google-ai-ultra/gemini-3.5-flash-lite:low` ran |
+| Cut-off reply | A temporary `modelOverrides` `maxTokens: 150` on the model, `scout` given a long task | The child exited 0 with its last message on `length`; the call failed with `pilotfish scout failed (exit 0, stop length)` |
+| Malformed `pilotfish.json` | Truncated JSON; `childExtensions` as a string | Both failed the call with an error naming the file |
+
+Not checked live: abort (Escape) while a child runs, the thinking level the child actually used, Windows, and any provider other than `google-ai-ultra`.
