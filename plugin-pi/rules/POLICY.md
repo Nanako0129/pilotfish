@@ -25,7 +25,7 @@ Enabling this plugin is the user's standing opt-in to delegation under these rul
 | Plan review before approval | `plan-verifier` |
 | Outcome review after implementation | `verifier` |
 
-- Launch a role with `pilotfish_agent`: `role` is the exact role name from the table, `task` is the whole brief, and `thinking` is optional. Each call is one role and one fresh child process with an empty context. The tool has no `model` parameter: a role runs on your model unless the user's override file pins one.
+- Launch a role with `pilotfish_agent`: `role` is the exact role name from the table, `task` is the whole brief, and `thinking` is optional. Each call is one role and one fresh child process with no conversation history. The tool has no `model` parameter: a role runs on your model unless the user's override file pins one.
 - The four review and security roles run on your model by default, so run the main conversation on a frontier model. Nothing enforces this and there is no start-up warning. Whenever a review runs on a model that is not stronger than the executor's, say so with the verdict.
 - Other agents, ad-hoc child `pi` processes, extensions that dispatch agents, and workflows are not pilotfish roles. Do not use them as a substitute for a role.
 - Use the cheapest role that can plausibly do the work. After two failures in one role, escalate (to a higher role, to a stronger model the user has configured for that role, or to Main) or take the work over; never retry a third time at the same tier.
@@ -75,7 +75,7 @@ Before each delegation (via `pilotfish_agent`), state which phase you are in and
 
 ## Writing a brief
 
-A role starts with an empty context; the brief is everything it knows. Write the brief in this order, and put the task last:
+A role starts with no conversation history; the brief is everything it knows about the task. Write the brief in this order, and put the task last:
 
 1. Context: the paths to read, the facts already established, and the rationale for the work.
 2. Constraints: scope, non-goals, and what the role may not do.

@@ -39,7 +39,7 @@ Check and remove: `pi list`, `pi remove "$PWD/pilotfish/plugin-pi"`. Start a new
 
 ## Models and the override file
 
-A role runs on the parent session's model and thinking level unless `~/.pi/agent/pilotfish.json` (under `--agent-dir`/`PI_CODING_AGENT_DIR` if set) says otherwise. The file is read on every call.
+A role runs on the parent session's model (which must be in pi's model registry) and thinking level unless `~/.pi/agent/pilotfish.json` (under `--agent-dir`/`PI_CODING_AGENT_DIR` if set) says otherwise. The file is read on every call.
 
 ```json
 {
@@ -48,14 +48,15 @@ A role runs on the parent session's model and thinking level unless `~/.pi/agent
 }
 ```
 
-- `models.<role>` must be an exact `provider/id[:level]` that exists in pi's model catalogue (`pi --list-models`); the child gets `--provider` and `--model`. A pattern such as `sonnet` or `anthropic/opus` is rejected before any child starts, so an override cannot resolve to a different model. A provider that an extension registers is rejected too, since roles run without extensions. A trailing `:level` is a thinking level only if it is one of `off, minimal, low, medium, high, xhigh, max`; otherwise the colon belongs to the id. A level in the file beats the `thinking` argument of a call, because the policy has the main session pass `thinking` on every call; without a level in the file, the call's `thinking` applies.
+- `models.<role>` must be an exact `provider/id[:level]` that exists in pi's model catalogue (`pi --list-models`); the child gets `--provider` and `--model`. A pattern such as `sonnet` or `anthropic/opus` is rejected before any child starts, so an override cannot resolve to a different model. A provider that an extension registers is rejected too, since roles run without extensions. A trailing `:level` is a thinking level only if it is one of `off, minimal, low, medium, high, xhigh, max`; otherwise the colon belongs to the id. A level in the file beats the `thinking` argument of a call, because the policy has the main session pass `thinking` on every call; without a level in the file, the call's `thinking` applies, and without either, the parent's level. A key in `models` that is not a role name fails the call.
 - Nothing is hard-coded about model ids. A missing file means no model overrides, and no `childExtensions` choice, so the bash-capable roles refuse to start until you make one (next section). A malformed file makes the call fail with an error naming the file.
 
 ## What the child process is
 
 Every child is `pi --mode json -p --no-session --no-extensions --no-mcp --exclude-tools mcp__* --no-approve --tools <role list> --append-system-prompt <file> [--provider P --model M] [--thinking T] [-e <ext>...] -- "Task: <task>"`, spawned with `shell: false`.
 
-- `--no-extensions` removes every discovered extension, MCP included, so pilotfish is not loaded in a child: a child has no `pilotfish_agent` tool and cannot nest.
+- `--no-extensions` removes every discovered extension, MCP included, so pilotfish is not loaded in a child: a child has no `pilotfish_agent` tool. A read-only role therefore cannot nest or reach MCP. A role with `bash` could still start `pi` itself, with your full setup; only its prompt says not to.
+- A child still loads pi's context files (`AGENTS.md`, `CLAUDE.md`) and skills, as the main session does, so your standing rules reach the roles. "Empty context" means no conversation history: the brief is all a role knows about the task.
 - `--no-approve` stops a print-mode child from trusting the project's `.pi/` files by itself.
 - The task follows `--` and starts with `Task: `, so a task such as `--approve` or `@/etc/passwd` stays literal text.
 - The role prompt goes through a temp file made with `mkdtemp`, mode 0600, removed in a `finally`.
@@ -67,7 +68,7 @@ Every child is `pi --mode json -p --no-session --no-extensions --no-mcp --exclud
 | Enforced by the child's argv | By instruction only |
 |---|---|
 | `scout`, `plan-verifier`, `security-reviewer` have no `bash`, `write` or `edit` (and no web tool exists in pi core) | `verifier` has `bash`: "no edits" is its prompt, not a boundary |
-| No MCP tools, no `codemode`, no `tool_search`, no nesting | Executors may write anywhere their user can; scope is the brief |
+| No MCP tools, no `codemode`, no `tool_search`, no nesting for the read-only roles; none of them in the tool list of any role | A bash role not starting `pi`, MCP or a nested agent through its shell; executors writing only within the brief |
 | Project `.pi/` is not auto-trusted | The reviewer thinking floors and "run on a frontier model" in the policy |
 
 Any role with `bash` can change files that later children read, such as `pilotfish.json`, `models.json` or pi settings. Real isolation needs an OS sandbox; this port does not provide one.

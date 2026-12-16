@@ -34,6 +34,7 @@ acceptance boundary 使用 fresh-context reviewer。
 | Claude Code 的 session-scoped GPT routing | [remora](https://github.com/Nanako0129/remora-cc) |
 | Grok Build | [pilotfish-grok](https://github.com/Nanako0129/pilotfish-grok) |
 | Antigravity CLI（`agy`），preview | 本 repo 的 [`plugin-agy`](./plugin-agy/README.md) |
+| pi coding agent，preview | 本 repo 的 [`plugin-pi`](./plugin-pi/README.md) |
 | Codex CLI | [pilotfish-codex](https://github.com/miyago9267/pilotfish-codex) |
 
 ## 運作方式

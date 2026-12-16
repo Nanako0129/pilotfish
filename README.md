@@ -40,6 +40,7 @@ wins every task. The rationale and measurements live in
 | Claude Code with session-scoped GPT routing | [remora](https://github.com/Nanako0129/remora-cc) |
 | Grok Build | [pilotfish-grok](https://github.com/Nanako0129/pilotfish-grok) |
 | Antigravity CLI (`agy`), preview | [`plugin-agy`](./plugin-agy/README.md) in this repository |
+| pi coding agent, preview | [`plugin-pi`](./plugin-pi/README.md) in this repository |
 | Codex CLI | [pilotfish-codex](https://github.com/miyago9267/pilotfish-codex) |
 
 ## How it works

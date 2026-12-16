@@ -56,6 +56,9 @@ function readOverrides(): Overrides {
 	if (!isObject(models) || !Object.values(models).every((v) => typeof v === "string")) {
 		throw bad('"models" must be an object of "<role>": "provider/id[:level]" strings');
 	}
+	// A misspelled role would silently fall back to the parent's model.
+	const unknown = Object.keys(models).filter((k) => !(ROLES as readonly string[]).includes(k));
+	if (unknown.length) throw bad(`unknown role in "models": ${unknown.join(", ")} (roles: ${ROLES.join(", ")})`);
 	const childExtensions = cfg.childExtensions ?? undefined; // JSON null = not set, like a missing key
 	if (childExtensions !== undefined && !Array.isArray(childExtensions)) {
 		throw bad('"childExtensions" must be an array of absolute paths');
@@ -63,10 +66,20 @@ function readOverrides(): Overrides {
 	return { models, childExtensions };
 }
 
+// Past OUTPUT_CAP the whole text goes to a 0600 file and the result ends with its path, so a
+// review's findings or evidence past the cap stay readable.
+// ponytail: reports pile up in the OS temp dir until it is cleaned; prune here if that bites.
+async function capReport(role: string, text: string): Promise<string> {
+	if (Buffer.byteLength(text) <= OUTPUT_CAP) return text;
+	const full = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), "pilotfish-pi-report-")), `${role}.md`);
+	await fs.promises.writeFile(full, text, { encoding: "utf-8", mode: 0o600 });
+	return `${Buffer.from(text).subarray(0, OUTPUT_CAP).toString().replace(/\uFFFD$/, "")}\n\n[Output truncated at ${OUTPUT_CAP} bytes. Full report: ${full}]`;
+}
+
 // Role body = the markdown after the frontmatter. Only plugin-pi/agents/<role>.md is ever read.
 function rolePrompt(role: string): string {
 	const text = fs.readFileSync(path.join(HERE, "..", "agents", `pilotfish-${role}.md`), "utf-8");
-	return text.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+	return text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim(); // CRLF checkouts too
 }
 
 function piInvocation(args: string[]): { command: string; args: string[] } {
@@ -123,6 +136,10 @@ export default function (pi: ExtensionAPI) {
 			}
 			// The parent's own model is passed as-is (no parsing: a custom id may end in ":high").
 			const parentModel = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
+			// The child resolves its model fuzzily; an id the registry does not know could drift to another one.
+			if (override === undefined && parentModel && !ctx.modelRegistry.find(parentModel.provider, parentModel.id)) {
+				throw new Error(`pilotfish: the session model ${parentModel.provider}/${parentModel.id} is not in pi's model registry, so a role cannot be pinned to it. Set models.${params.role} in pilotfish.json.`);
+			}
 			const model = override ?? (parentModel ? `${parentModel.provider}/${parentModel.id}` : undefined);
 
 			let tmpDir: string | undefined;
@@ -130,13 +147,13 @@ export default function (pi: ExtensionAPI) {
 				tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pilotfish-pi-"));
 				const promptFile = path.join(tmpDir, `prompt-${params.role}.md`);
 				await fs.promises.writeFile(promptFile, rolePrompt(params.role), { encoding: "utf-8", mode: 0o600 });
-				// A role on the parent's own model inherits its thinking level; an override carries its own.
 				const args = buildChildArgs(params.role, {
 					task: params.task,
 					promptFile,
 					model: override,
 					parentModel: override === undefined ? parentModel : undefined,
-					thinking: params.thinking ?? (override === undefined ? ctx.thinkingLevel : undefined),
+					// Call's level, else the parent's; a :level pinned in pilotfish.json beats both (child-args.ts).
+					thinking: params.thinking ?? ctx.thinkingLevel,
 					childExtensions: overrides.childExtensions,
 				});
 				const inv = piInvocation(args);
@@ -187,16 +204,10 @@ export default function (pi: ExtensionAPI) {
 				const last = messages.filter((m) => m.role === "assistant").at(-1);
 				// Only a clean "stop" is an answer: "length" is a cut-off reply, "toolUse"/"pending"/"deferred" an unfinished turn.
 				const failed = code !== 0 || last?.stopReason !== "stop";
-				let text = lastAssistantText(messages);
+				// The cap holds on both paths: a failed child can carry as much text as a finished one.
+				const text = await capReport(params.role, lastAssistantText(messages));
 				if (failed) {
 					throw new Error(`pilotfish ${params.role} failed (exit ${code}, stop ${last?.stopReason ?? "none"}): ${last?.errorMessage ?? ""}\n${stderr.trim()}\n${text}`.trim());
-				}
-				if (Buffer.byteLength(text) > OUTPUT_CAP) {
-					// Keep the whole report readable: a review's findings or evidence can sit past the cap.
-					// ponytail: reports pile up in the OS temp dir until it is cleaned; prune here if that bites.
-					const full = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), "pilotfish-pi-report-")), `${params.role}.md`);
-					await fs.promises.writeFile(full, text, { encoding: "utf-8", mode: 0o600 });
-					text = `${Buffer.from(text).subarray(0, OUTPUT_CAP).toString().replace(/\uFFFD$/, "")}\n\n[Output truncated at ${OUTPUT_CAP} bytes. Full report: ${full}]`;
 				}
 				return { content: [{ type: "text", text: text || "(no output)" }], details: { role: params.role, model } };
 			} finally {
