@@ -78,7 +78,7 @@ Any role with `bash` can change files that later children read, such as `pilotfi
 
 ## Accepted and deferred
 
-- **`read` has no path scope.** A read-only role can read `~/.ssh` or pi's `auth.json`. Accepted; the policy does not claim otherwise.
+- **`read` has no path scope, and no main-session gate covers it.** pi has no permission system of its own. A read-only role can read anything the OS account can, such as `~/.ssh` or pi's `auth.json`, and it never loads an extension, so a file-read gate that runs only in the main session does not apply to delegated reads. If you rely on such a gate, do not enable this plugin; a real read boundary needs an OS sandbox. Accepted (read-only roles stay extension-free, because an extension can change a child's tool list).
 - **`!command` keys run again per child.** An API key configured as a `!command` re-runs for every child. Accepted.
 - **Large tasks.** The task travels in argv, so the OS argument limit (`ARG_MAX`) caps its size. Accepted; if it bites, pass the task on stdin.
 - **Long reports.** A role's answer over 50 KiB is cut in the tool result; the full text is saved to a 0600 file in the OS temp directory and the result ends with its path, so nothing is lost. Those files stay until the temp directory is cleaned.
