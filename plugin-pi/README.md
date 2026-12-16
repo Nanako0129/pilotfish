@@ -123,7 +123,7 @@ A pilotfish role runs with `extensions: []`: your own safety extensions (a hard-
 | `scout`, `plan-verifier`, `security-reviewer` have no `bash`, `write` or `edit` (no web tool exists in pi core) | `verifier` has `bash`: "no edits" is its prompt, not a boundary |
 | No MCP tools, no `codemode`, no `tool_search`, no `subagent` in any role; no ambient extension in any role | A bash role not starting `pi`, MCP or a nested agent through its shell; executors writing only within the brief |
 | Your settings can change a role's `model` and `thinking` but not its `tools` or `extensions` | The reviewer thinking floors and "run on a strong model" in the policy |
-| A user or project agent file named `pilotfish-*` makes every launch or list of the pilotfish roles fail loudly (a name collision) instead of shadowing a role | The rules in the policy for calling `subagent` (fresh context, no `machine`, `share`, `agentScope`) |
+| A user or project agent file named `pilotfish-*` makes every launch or list of a registered pilotfish role fail loudly (a name collision) instead of shadowing it; bash roles left unregistered while `childExtensions` is unset are not covered, so such a file would be used in their place | The rules in the policy for calling `subagent` (fresh context, no `machine`, `share`, `agentScope`) |
 
 A role with `bash` can change files that later roles read, such as `pilotfish.json` or pi settings. Real isolation needs an OS sandbox; this port does not provide one.
 

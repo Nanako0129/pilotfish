@@ -64,8 +64,9 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		const say = (msg: string, level: "info" | "warning" | "error") => {
-			ctx.ui.notify(`pilotfish: ${msg}`, level);
-			if (!ctx.hasUI) console.error(`pilotfish: ${msg}`); // headless runs have no notification surface
+			const text = `pilotfish: ${msg.replace(/^pilotfish: /, "")}`;
+			ctx.ui.notify(text, level);
+			if (!ctx.hasUI) console.error(text); // headless runs have no notification surface
 		};
 		dispose(); // a reload must not leave the old instance's names registered
 
@@ -75,12 +76,20 @@ export default function (pi: ExtensionAPI) {
 		} catch (e) {
 			say(`${(e as Error).message}; treating childExtensions as unset`, "error");
 		}
-		let defs;
+		let prompts;
 		try {
-			defs = buildRegistrations(loadRolePrompts(), childExtensions);
+			prompts = loadRolePrompts();
 		} catch (e) {
 			say(`no roles registered: ${(e as Error).message}`, "error");
 			return;
+		}
+		let defs;
+		try {
+			defs = buildRegistrations(prompts, childExtensions);
+		} catch (e) {
+			// A bad gate path concerns the bash roles only: the read-only roles (the reviewers) still register.
+			say(`${(e as Error).message}; the bash roles are not registered until it is fixed`, "error");
+			defs = buildRegistrations(prompts, undefined);
 		}
 		const skipped = ROLES.filter((r) => hasBash(r) && childExtensions == null);
 		if (skipped.length) {

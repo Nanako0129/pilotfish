@@ -29,6 +29,7 @@ Step 0 (stop gate, done before the rest): a runtime-registered agent launches wi
 | 18 | Gate canary | `childExtensions` set to a marker extension: an executor child loads it in both modes and after `/new` | Passed in both modes (one marker per executor child, `echo hi` ran). After `/new`: not run (print mode has no `/new`) |
 | 19 | Gate unset | With the key unset, the bash roles are not registered and the reason is reported | Passed: only the three read-only roles were listed, and session start reported which bash roles were skipped and what to set |
 | 20 | pi-subagents absent | Without pi-subagents installed, session start reports that nothing answered the registration event | Passed: `pilotfish: pi-subagents did not answer the registration event: install it ... No pilotfish role is available.` |
+| 21 | Bad gate path | `childExtensions: ["relative/gate.ts"]` | Passed: the three read-only roles registered; the bash roles were not, with `pilotfish: childExtensions entries must be absolute paths, got "relative/gate.ts"; the bash roles are not registered until it is fixed` |
 
 Stop conditions (from the Plan): a pilotfish role launch on an out-of-scope provider that is not rejected with the scope error for any of rows 7 to 10 in either mode, or a failing row 11, stops the work and returns it to the user; no pilotfish-side provider guard may be added in response. Step 0 failing, or runtime registration or `tools` enforcement not behaving as pi-subagents' docs and source say, also stops it.
 
