@@ -41,7 +41,11 @@ const m = await import(process.argv[1]);
 const { fn, args } = JSON.parse(readFileSync(0, "utf-8"));
 try {
   const a = args.map((x) => (x && x.__unset ? undefined : x));
-  const out = fn === "buildRegistrations" ? m.buildRegistrations(m.loadRolePrompts(), ...a) : typeof m[fn] === "function" ? m[fn](...a) : m[fn];
+  const out = fn === "buildRegistrations"
+    ? m.buildRegistrations(m.loadRolePrompts(), a[0], a[1] && { chosen: a[1].chosen, omit: new Set(a[1].omit) })
+    : fn === "pickModel" // args: entries, catalog [{provider,id,api?}], authed ["p/id"], extension providers
+      ? m.pickModel(a[0], (p, id) => a[1].find((x) => x.provider === p && x.id === id), (x) => a[2].includes(`${x.provider}/${x.id}`), new Set(a[3]))
+      : typeof m[fn] === "function" ? m[fn](...a) : m[fn];
   console.log(JSON.stringify({ ok: out }));
 } catch (e) { console.log(JSON.stringify({ err: String(e.message) })); }
 """
@@ -75,11 +79,16 @@ def call(fn: str, *args):
     return json.loads(proc.stdout)
 
 
-def register(child_extensions=UNSET) -> dict:
-    """buildRegistrations(loadRolePrompts(), childExtensions) as {name: definition}."""
-    result = call("buildRegistrations", child_extensions)
+def register(child_extensions=UNSET, models=None) -> dict:
+    """buildRegistrations(loadRolePrompts(), childExtensions, models) as {name: definition}."""
+    result = call("buildRegistrations", child_extensions, *([models] if models else []))
     assert "ok" in result, result
     return {r["name"]: r["definition"] for r in result["ok"]}
+
+
+def ok(result):
+    assert "ok" in result, result
+    return result["ok"]
 
 
 def frontmatter(path: Path) -> dict[str, str]:
@@ -152,6 +161,67 @@ class PiRolesTest(unittest.TestCase):
             (Path(copy) / "package.json").write_text('{"name": "pilotfish-pi"}', encoding="utf-8")
             (Path(copy) / "extensions").mkdir()
             self.assertIn("err", call("checkExtension", str(Path(copy) / "extensions" / "pilotfish.ts")))
+
+
+class PiModelChainsTest(unittest.TestCase):
+    def test_entry_syntax(self) -> None:
+        cases = {
+            "acme/fast:low": {"provider": "acme", "id": "fast", "thinking": "low"},
+            "acme/fast": {"provider": "acme", "id": "fast"},
+            "router/vendor/fast:max": {"provider": "router", "id": "vendor/fast", "thinking": "max"},  # first `/` splits
+            "local/fast:8b": {"provider": "local", "id": "fast:8b"},  # not a level: part of the id
+            "local/fast:8b:high": {"provider": "local", "id": "fast:8b", "thinking": "high"},
+        }
+        for raw, want in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(call("parseEntry", raw), {"ok": want})
+        for bad in ("fast", "/fast", "acme/", "acme/:low", 5, None):
+            with self.subTest(bad=bad):
+                self.assertIn("err", call("parseEntry", bad))
+
+    def test_models_are_validated_per_role(self) -> None:
+        self.assertEqual(ok(call("parseModels", None)), {"chains": {}, "invalid": {}, "unknownKeys": []})
+        for bad in ("x", [], 3):
+            with self.subTest(bad=bad):
+                self.assertIn("err", call("parseModels", bad))  # caller then registers no role
+        out = ok(call("parseModels", {
+            "pilotfish-scout": ["acme/fast:low", "beta/fast"],
+            "pilotfish-executor": [],
+            "pilotfish-verifier": ["acme/fast", "nope"],
+            "pilotfish-plan-verifier": "acme/fast",
+            "pilotfish-typo": ["acme/fast"],
+        }))
+        self.assertEqual(out["chains"], {"pilotfish-scout": [
+            {"provider": "acme", "id": "fast", "thinking": "low"}, {"provider": "beta", "id": "fast"}]})
+        self.assertEqual(set(out["invalid"]), {"pilotfish-executor", "pilotfish-verifier", "pilotfish-plan-verifier"})
+        self.assertEqual(out["unknownKeys"], ["pilotfish-typo"])
+
+    def test_pick_takes_the_first_usable_entry_and_keeps_the_rest_in_order(self) -> None:
+        e = lambda p, i, t=None: {"provider": p, "id": i, **({"thinking": t} if t else {})}
+        catalog = [e("noauth", "m"), e("ext", "m"), {"provider": "virt", "id": "m", "api": "pi-virtual"},
+                   e("a", "m"), e("b", "m"), e("c", "m")]
+        authed = ["ext/m", "virt/m", "a/m", "b/m", "c/m"]
+        chain = [e("missing", "m"), e("noauth", "m"), e("ext", "m"), e("virt", "m"), e("a", "m", "low"), e("b", "m"), e("c", "m", "high")]
+        out = ok(call("pickModel", chain, catalog, authed, ["ext"]))
+        self.assertEqual(out["chosen"], e("a", "m", "low"))
+        self.assertEqual(out["rest"], [e("b", "m"), e("c", "m", "high")])
+        self.assertEqual([s["reason"] for s in out["skipped"]], [
+            "not found", "no credentials configured", "provider registered or changed by an extension", "virtual model"])
+        none = ok(call("pickModel", chain[:4], catalog, authed, ["ext"]))
+        self.assertNotIn("chosen", none)
+        self.assertEqual(none["rest"], [])
+
+    def test_registration_carries_the_chosen_model_and_omits_failed_chains(self) -> None:
+        defs = register([], {"chosen": {"pilotfish-scout": {"provider": "a", "id": "m", "thinking": "low"},
+                                        "pilotfish-executor": {"provider": "b", "id": "m"}},
+                             "omit": ["pilotfish-verifier", "pilotfish-plan-verifier"]})
+        self.assertEqual(set(defs), {f"pilotfish-{r}" for r in ROLES} - {"pilotfish-verifier", "pilotfish-plan-verifier"})
+        self.assertEqual((defs["pilotfish-scout"]["model"], defs["pilotfish-scout"]["thinking"]), ("a/m", "low"))
+        self.assertEqual(defs["pilotfish-executor"]["model"], "b/m")
+        self.assertNotIn("thinking", defs["pilotfish-executor"])
+        for name in ("pilotfish-security-reviewer", "pilotfish-mech-executor"):
+            self.assertNotIn("model", defs[name])
+            self.assertNotIn("thinking", defs[name])
 
 
 class PiPluginFilesTest(unittest.TestCase):
