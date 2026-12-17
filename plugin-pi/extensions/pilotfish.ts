@@ -91,7 +91,9 @@ export default function (pi: ExtensionAPI) {
 		const ok = (e: Entry) => !ext.has(e.provider) && ctx.modelRegistry.find(e.provider, e.id) !== undefined;
 		const settings = pi.getSettings();
 		const lines = chains.map(({ name, chosen, rest }) => {
+			// Unusable entries stay in the line, marked, so a failed run's model can always be found in it.
 			const next = rest.filter(ok).map(formatEntry);
+			const tail = rest.map((e) => (ok(e) ? formatEntry(e) : `${formatEntry(e)} (unavailable)`));
 			const override = settingsOverride(settings, name, ctx.model?.provider);
 			// A settings model replaces the head, so a dead head says nothing about what a launch uses.
 			const head = override && override !== EFFORT_ONLY
@@ -101,7 +103,7 @@ export default function (pi: ExtensionAPI) {
 					: next.length
 					? `${formatEntry(chosen)} (do not use; launch with the next entry as model)`
 					: `${formatEntry(chosen)} (do not use; do not launch this role, report to the user)`;
-			return `- ${name}: ${[head, ...next].join(" → ")}`;
+			return `- ${name}: ${[head, ...tail].join(" → ")}`;
 		});
 		const chainNote = lines.length ? `\n\nModel chains (see "Model fallback"):\n${lines.join("\n")}` : "";
 		event.systemPromptOptions.sections.pilotfish_policy = policy + note + chainNote;

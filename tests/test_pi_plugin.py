@@ -189,11 +189,14 @@ class PiModelChainsTest(unittest.TestCase):
             "pilotfish-executor": [],
             "pilotfish-verifier": ["acme/fast", "nope"],
             "pilotfish-plan-verifier": "acme/fast",
+            "pilotfish-security-reviewer": ["acme/fast:low", "beta/fast", "acme/fast:high"],  # a model twice
             "pilotfish-typo": ["acme/fast"],
         }))
         self.assertEqual(out["chains"], {"pilotfish-scout": [
             {"provider": "acme", "id": "fast", "thinking": "low"}, {"provider": "beta", "id": "fast"}]})
-        self.assertEqual(set(out["invalid"]), {"pilotfish-executor", "pilotfish-verifier", "pilotfish-plan-verifier"})
+        self.assertEqual(set(out["invalid"]), {"pilotfish-executor", "pilotfish-verifier", "pilotfish-plan-verifier",
+                                               "pilotfish-security-reviewer"})
+        self.assertIn("appears twice", out["invalid"]["pilotfish-security-reviewer"])
         self.assertEqual(out["unknownKeys"], ["pilotfish-typo"])
 
     def test_pick_takes_the_first_usable_entry_and_keeps_the_rest_in_order(self) -> None:

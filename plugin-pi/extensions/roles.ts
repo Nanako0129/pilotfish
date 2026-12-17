@@ -136,7 +136,15 @@ export function parseModels(raw: unknown): ParsedModels {
 		}
 		try {
 			if (!Array.isArray(chain) || chain.length === 0) throw new Error("must be a non-empty array");
-			out.chains[name] = chain.map(parseEntry);
+			const entries = chain.map(parseEntry);
+			// The failed run's model is how Main finds its place in the chain, so each model appears once.
+			const seen = new Set<string>();
+			for (const e of entries) {
+				const key = `${e.provider}/${e.id}`;
+				if (seen.has(key)) throw new Error(`${key} appears twice`);
+				seen.add(key);
+			}
+			out.chains[name] = entries;
 		} catch (e) {
 			out.invalid[name] = (e as Error).message;
 		}

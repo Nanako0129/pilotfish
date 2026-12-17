@@ -74,7 +74,7 @@ A role with no entry and no chain runs on `defaultModel`, else on the main sessi
 
 ## Model chains: fallback arrays
 
-pi-subagents removed its own `fallbackModels` in 0.69.0: one launch never switches model. pilotfish adds chains on top, in `<agent-dir>/pilotfish.json` (`~/.pi/agent/pilotfish.json`). Keys are the exact role names; each value is a non-empty array of `provider/id[:level]`, tried in order:
+pi-subagents removed its own `fallbackModels` in 0.69.0: one launch never switches model. pilotfish adds chains on top, in `<agent-dir>/pilotfish.json` (`~/.pi/agent/pilotfish.json`). Keys are the exact role names; each value is a non-empty array of `provider/id[:level]`, each model at most once, tried in order:
 
 ```json
 {
