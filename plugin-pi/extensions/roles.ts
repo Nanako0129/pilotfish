@@ -89,6 +89,114 @@ export function loadRolePrompts(dir: string = path.join(HERE, "..", "agents")): 
 	return out;
 }
 
+// pi-subagents' THINKING_LEVELS (src/shared/model-info.js).
+export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/** One chain entry from `pilotfish.json` `models`: `provider/id[:level]`. */
+export interface Entry {
+	provider: string;
+	id: string;
+	thinking?: string;
+}
+
+/** Split at the first `/` (ids may contain `/`); strip `:level` only for a known level (ids may contain `:`). */
+export function parseEntry(raw: unknown): Entry {
+	if (typeof raw !== "string") throw new Error(`entry must be a string, got ${JSON.stringify(raw)}`);
+	let rest = raw.trim();
+	let thinking: string | undefined;
+	const colon = rest.lastIndexOf(":");
+	if (colon > 0 && (THINKING_LEVELS as readonly string[]).includes(rest.slice(colon + 1))) {
+		thinking = rest.slice(colon + 1);
+		rest = rest.slice(0, colon);
+	}
+	const slash = rest.indexOf("/");
+	if (slash <= 0 || slash === rest.length - 1) throw new Error(`entry must be "provider/id[:level]", got ${JSON.stringify(raw)}`);
+	return { provider: rest.slice(0, slash), id: rest.slice(slash + 1), ...(thinking ? { thinking } : {}) };
+}
+
+export interface ParsedModels {
+	chains: Record<string, Entry[]>;
+	invalid: Record<string, string>;
+	unknownKeys: string[];
+}
+
+/**
+ * `pilotfish.json` `models`, validated per role. A role with a bad chain lands in `invalid` (and is
+ * not registered); other roles keep theirs. Throws only when `models` is present and not an object.
+ */
+export function parseModels(raw: unknown): ParsedModels {
+	const out: ParsedModels = { chains: {}, invalid: {}, unknownKeys: [] };
+	if (raw === undefined) return out; // only a missing key is "no chains"; `null` is malformed like any non-object
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error('"models" must be an object of role name -> array of models');
+	const names = new Set(ROLES.map((r) => `pilotfish-${r}`));
+	for (const [name, chain] of Object.entries(raw as Record<string, unknown>)) {
+		if (!names.has(name)) {
+			out.unknownKeys.push(name);
+			continue;
+		}
+		try {
+			if (!Array.isArray(chain) || chain.length === 0) throw new Error("must be a non-empty array");
+			const entries = chain.map(parseEntry);
+			// The failed run's model is how Main finds its place in the chain, so each model appears once.
+			const seen = new Set<string>();
+			for (const e of entries) {
+				const key = `${e.provider}/${e.id}`;
+				if (seen.has(key)) throw new Error(`${key} appears twice`);
+				seen.add(key);
+			}
+			out.chains[name] = entries;
+		} catch (e) {
+			out.invalid[name] = (e as Error).message;
+		}
+	}
+	return out;
+}
+
+/** The part of pi's `Model` that selection reads. */
+export interface FoundModel {
+	provider: string;
+	id: string;
+	api?: string;
+}
+
+export interface Pick {
+	chosen?: Entry;
+	rest: Entry[];
+	skipped: { entry: string; reason: string }[];
+}
+
+export const formatEntry = (e: Entry): string => `${e.provider}/${e.id}${e.thinking ? `:${e.thinking}` : ""}`;
+
+/**
+ * Startup selection: the first usable entry, and the usable ones after it (the relaunch list).
+ * Usable = found, configured auth (snapshot only), not virtual, and its found provider is not one an
+ * extension registered or changed. Results are rebuilt from the found model, not the config string.
+ */
+export function pickModel(
+	entries: Entry[],
+	lookup: (provider: string, id: string) => FoundModel | undefined,
+	hasAuth: (m: FoundModel) => boolean,
+	extProviders: ReadonlySet<string>,
+): Pick {
+	const usable: Entry[] = [];
+	const skipped: Pick["skipped"] = [];
+	for (const e of entries) {
+		const m = lookup(e.provider, e.id);
+		const reason = !m
+			? "not found"
+			: m.api === "pi-virtual"
+				? "virtual model"
+				: extProviders.has(m.provider)
+					? "provider registered or changed by an extension"
+					: !hasAuth(m)
+						? "no credentials configured"
+						: undefined;
+		if (reason) skipped.push({ entry: formatEntry(e), reason });
+		else usable.push({ provider: m!.provider, id: m!.id, ...(e.thinking ? { thinking: e.thinking } : {}) });
+	}
+	return { chosen: usable[0], rest: usable.slice(1), skipped };
+}
+
 export interface Registration {
 	name: string;
 	definition: Record<string, unknown>;
@@ -99,7 +207,11 @@ export interface Registration {
  * possibly empty): `extensions: []` keeps the user's safety gates (a hard-rules extension, say) out of
  * a child, so a shell role is registered only after the user has named what to load back, or said `[]`.
  */
-export function buildRegistrations(prompts: Record<Role, RolePrompt>, childExtensions?: unknown): Registration[] {
+export function buildRegistrations(
+	prompts: Record<Role, RolePrompt>,
+	childExtensions?: unknown,
+	models?: { chosen: Record<string, Entry | undefined>; omit: ReadonlySet<string> },
+): Registration[] {
 	if (childExtensions != null && !Array.isArray(childExtensions)) {
 		throw new Error("pilotfish: childExtensions must be an array of absolute paths");
 	}
@@ -107,6 +219,8 @@ export function buildRegistrations(prompts: Record<Role, RolePrompt>, childExten
 	for (const role of ROLES) {
 		const bash = hasBash(role);
 		if (bash && childExtensions == null) continue;
+		const name = `pilotfish-${role}`;
+		if (models?.omit.has(name)) continue; // a chain with no usable entry: fail closed, never the parent's model
 		const definition: Record<string, unknown> = {
 			description: prompts[role].description,
 			systemPrompt: prompts[role].systemPrompt,
@@ -116,7 +230,12 @@ export function buildRegistrations(prompts: Record<Role, RolePrompt>, childExten
 		};
 		// Read-only roles never get an extension: an extension can change a child's tool list.
 		if (bash) definition.subagentOnlyExtensions = (childExtensions as unknown[]).map(checkExtension);
-		out.push({ name: `pilotfish-${role}`, definition });
+		const chosen = models?.chosen[name];
+		if (chosen) {
+			definition.model = `${chosen.provider}/${chosen.id}`;
+			if (chosen.thinking) definition.thinking = chosen.thinking;
+		}
+		out.push({ name, definition });
 	}
 	return out;
 }

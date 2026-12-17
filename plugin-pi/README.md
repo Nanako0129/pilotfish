@@ -25,7 +25,7 @@ The policy is a hand rewrite of the Claude Code policy. [`docs/pi-parity.md`](do
 | `executor` | read, grep, find, ls, bash, edit, write | Implementation that needs judgment |
 | `security-executor` | read, grep, find, ls, bash, edit, write | Approved security implementation |
 
-Every definition has `tools` from this table (never `subagent`, `codemode` or `tool_search`, which reach MCP tools or nest), `extensions: []`, no nesting, `defaultContext: "fresh"`, and no `model` or `thinking`.
+Every definition has `tools` from this table (never `subagent`, `codemode` or `tool_search`, which reach MCP tools or nest), `extensions: []`, no nesting, `defaultContext: "fresh"`, and no `model` or `thinking` unless you give the role a model chain (below).
 
 > [!NOTE]
 > pi-subagents prints `extensions: [] override for agent 'pilotfish-…' disables ALL ambient extensions` on stderr for every pilotfish launch. That is intended: roles load no ambient extension, only the gates you list in `childExtensions`.
@@ -49,8 +49,9 @@ pilotfish names no model. Each role gets its model and thinking level from pi-su
 1. `model: "provider/id[:level]"` on one `subagent` call (the `:level` suffix is the effort: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). The main session may pick any model and effort for a call.
 2. `subagents.agentOverridesByProvider`, the provider-scoped form of the next entry.
 3. `subagents.agentOverrides.pilotfish-<role>.model` and `.thinking`.
-4. `subagents.defaultModel` and `defaultThinking`.
-5. The parent session's model.
+4. The head of the role's model chain in `pilotfish.json` (next section).
+5. `subagents.defaultModel` and `defaultThinking`.
+6. The parent session's model.
 
 For a role registered by an extension, `settings.json` can change only `model`, `defaultProvider`, `fast` and `thinking`; `tools`, `extensions` and nesting stay as pilotfish defines them. Put this in `~/.pi/agent/settings.json` (user) or `.pi/settings.json` (project; a trusted project's value wins). Every `<...>` is a placeholder for you to fill in (`pi --list-models`):
 
@@ -69,7 +70,33 @@ For a role registered by an extension, `settings.json` can change only `model`, 
 }
 ```
 
-A role with no entry runs on `defaultModel`, else on the main session's model. The four review and security roles are meant for a strong model; nothing enforces that.
+A role with no entry and no chain runs on `defaultModel`, else on the main session's model. The four review and security roles are meant for a strong model; nothing enforces that.
+
+## Model chains: fallback arrays
+
+pi-subagents removed its own `fallbackModels` in 0.69.0: one launch never switches model. pilotfish adds chains on top, in `<agent-dir>/pilotfish.json` (`~/.pi/agent/pilotfish.json`). Keys are the exact role names; each value is a non-empty array of `provider/id[:level]`, each model at most once, tried in order:
+
+```json
+{
+  "childExtensions": ["/absolute/path/to/your-gate.ts"],
+  "models": {
+    "pilotfish-scout": ["<provider>/<cheap-model>:low", "<provider2>/<cheap-model>:low"],
+    "pilotfish-security-reviewer": ["<provider>/<strong-model>:high", "<provider2>/<strong-model>:high"]
+  }
+}
+```
+
+Two layers, catching different failures:
+
+| When | What happens | Catches | Misses |
+|---|---|---|---|
+| Session start | The role is registered with the first entry that exists in pi's model list, has credentials configured, is not a virtual model, and whose provider no extension registers or changes. Skipped entries are reported. | Not logged in, a typo in the id, a provider not installed | Quota, rate limits, outages |
+| A run fails on its provider | The main session is told the rest of each chain. For `scout`, `plan-verifier` and `security-reviewer` it relaunches the brief on the next entry. For the four `bash` roles it reports to you instead, since a failed run may already have changed files. | 429, quota, 5xx, a model that went away | A main model that does not follow the policy: this layer is an instruction, not code. In the live check a small main model also relaunched after a model-scope error, which the policy forbids (the relaunch was still scope-checked); a stronger one stopped as told (`docs/live-check.md`, F7) |
+
+- **Fail closed.** A role whose chain is invalid, or has no usable entry, is **not registered**, so it never falls back to your default or the main session's model. (A role that *is* registered from its chain can still be moved off it by your settings: `model: false` there runs it on your default or the main session's model, and pilotfish reports that.) An unregistered name is not reserved: a `pilotfish-<role>` agent file in your or a trusted project's agent folder would be launched under it with its own tools, so the policy lists each session's unregistered roles and tells the main session not to launch them (an instruction, not a block). If `pilotfish.json` does not parse, is not an object, or `models` is not an object, **no role** is registered. Unknown keys under `models` are reported and ignored.
+- **Settings win.** An `agentOverrides` model, or an `agentOverridesByProvider` model for the main session's current provider, takes the chain head's place (pi-subagents' precedence); a `thinking` there replaces the head's `:level`, and `false` deletes either. pilotfish warns at session start and labels the head in the policy each turn. Use one or the other per role.
+- **Not a fence.** A chain does not limit the main session's per-call `model`, and its head is an *inherited* model to pi-subagents: without `strict: true` in `modelScope`, an out-of-scope head only warns. `modelScope` below is still the only enforcement.
+- A gate in `childExtensions` can still change where a bash role's requests go (`before_provider_request`); those files are trusted code (see below).
 
 ## Provider scope: you must configure `modelScope`
 
@@ -106,7 +133,7 @@ Why it matters: a pilotfish role runs with `extensions: []`. If a model's provid
 
 ## `childExtensions` are trusted code
 
-A pilotfish role runs with `extensions: []`: your own safety extensions (a hard-rules gate, for example) are not loaded into it, in foreground or background. The four roles with `bash` (`verifier`, `mech-executor`, `executor`, `security-executor`) therefore fail closed: until you set `childExtensions` in `<agent-dir>/pilotfish.json` (`~/.pi/agent/pilotfish.json`, or under `--agent-dir` / `PI_CODING_AGENT_DIR`) they are **not registered**, and pilotfish says why at session start. The read-only roles are registered either way and never get an extension.
+A pilotfish role runs with `extensions: []`: your own safety extensions (a hard-rules gate, for example) are not loaded into it, in foreground or background. The four roles with `bash` (`verifier`, `mech-executor`, `executor`, `security-executor`) therefore fail closed: until you set `childExtensions` in `<agent-dir>/pilotfish.json` (`~/.pi/agent/pilotfish.json`, or under `--agent-dir` / `PI_CODING_AGENT_DIR`) they are **not registered**, and pilotfish says why at session start. The read-only roles are registered either way (unless `pilotfish.json` itself is invalid, see model chains above) and never get an extension.
 
 ```json
 { "childExtensions": ["/Users/me/.pi/agent/extensions/hard-rules.ts"] }
@@ -123,7 +150,7 @@ A pilotfish role runs with `extensions: []`: your own safety extensions (a hard-
 | `scout`, `plan-verifier`, `security-reviewer` have no `bash`, `write` or `edit` (no web tool exists in pi core) | `verifier` has `bash`: "no edits" is its prompt, not a boundary |
 | No MCP tools, no `codemode`, no `tool_search`, no `subagent` in any role; no ambient extension in any role | A bash role not starting `pi`, MCP or a nested agent through its shell; executors writing only within the brief |
 | Your settings can change a role's `model` and `thinking` but not its `tools` or `extensions` | The reviewer thinking floors and "run on a strong model" in the policy |
-| A user or project agent file named `pilotfish-*` makes every launch or list of a registered pilotfish role fail loudly (a name collision) instead of shadowing it; bash roles left unregistered while `childExtensions` is unset are not covered, so such a file would be used in their place | The rules in the policy for calling `subagent` (fresh context, no `machine`, `share`, `agentScope`) |
+| A user or project agent file named `pilotfish-*` makes every launch or list of a registered pilotfish role fail loudly (a name collision) instead of shadowing it; roles left unregistered (bash roles while `childExtensions` is unset, a role whose model chain is invalid or has no usable entry, every role when `pilotfish.json` is invalid) are not covered, so such a file would be used in their place | The rules in the policy for calling `subagent` (fresh context, no `machine`, `share`, `agentScope`) |
 
 A role with `bash` can change files that later roles read, such as `pilotfish.json` or pi settings. Real isolation needs an OS sandbox; this port does not provide one.
 
@@ -154,7 +181,7 @@ v1 of this package ran its own `pilotfish_agent` tool and a child `pi` process p
 - The automatic provider fail-closed check. It is replaced by the `modelScope` you configure above. Without it, a role on a provider an extension registers or changes can fall back to a built-in provider of the same id and still succeed. It is a fixed name list, so a later extension that re-points an allowed provider goes undetected; a trusted project's `modelScope` replaces yours; and `agentScope: "project"` drops your scope for that call.
 - `--no-session`: role sessions are stored by pi-subagents.
 - `--no-approve`: children follow the parent session's project trust.
-- The `models` key of `pilotfish.json`: use `settings.json` as above. Only `childExtensions` remains.
+- The `models` key of `pilotfish.json` as a single pinned model per role. It returns as a fallback chain (above), with no default shipped.
 - The `pilotfish_agent` tool, its report cap file and its abort handling: pi-subagents has its own.
 - Role files are still read only from `plugin-pi/agents/`; there is no discovery in `~/.pi` or `.pi/agents`.
 

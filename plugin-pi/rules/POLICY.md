@@ -25,7 +25,7 @@ Enabling this plugin is the user's standing opt-in to delegation under these rul
 | Plan review before approval | `plan-verifier` |
 | Outcome review after implementation | `verifier` |
 
-- Launch a role with `subagent({agent: "pilotfish-<role>", task, model?, options: {context: "fresh"}})`: `<role>` is the exact role name from the table and `task` is the whole brief. Each call is one role run with no conversation history. `model` is optional and exactly `provider/id[:level]`; the `:level` suffix is the effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Without `model`, a role runs on the model the user set for it in `settings.json`, else the user's default, else yours.
+- Launch a role with `subagent({agent: "pilotfish-<role>", task, model?, options: {context: "fresh"}})`: `<role>` is the exact role name from the table and `task` is the whole brief. Each call is one role run with no conversation history. `model` is optional and exactly `provider/id[:level]`; the `:level` suffix is the effort (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Without `model`, a role runs on the model the user set for it in `settings.json`, else the head of its `pilotfish.json` model chain, else the user's default, else yours.
 - You may pick any model and effort for one call, when the task warrants it; the user's settings are the default, not a limit. Never pick a provider an extension registers or changes (when there are any, they are listed at the end of this policy). Nothing here checks it: the user's `subagents.modelScope` does, if configured.
 - The four review and security roles run on your model unless the user configured one, so run the main conversation on a frontier model. Nothing enforces this and there is no start-up warning. Whenever a review runs on a model that is not stronger than the executor's, say so with the verdict.
 - Other agents (pi-subagents' built-ins or the user's own), ad-hoc child `pi` processes, extensions that dispatch agents, and workflows are not pilotfish roles. Do not use them as a substitute for a role.
@@ -35,6 +35,18 @@ Enabling this plugin is the user's standing opt-in to delegation under these rul
 - Choose the effort of each role call by task difficulty, ambiguity and error cost, and pass it as the `:level` of `model` when the user's setting does not already fit. Floors: `verifier` and `plan-verifier` `medium`; `security-reviewer` `high`. Nothing enforces the floors.
 - `scout`, `plan-verifier` and `security-reviewer` are read-only by capability: their tool list is `read`, `grep`, `find` and `ls`, with no shell, no write and no web access, and the child has no MCP tools and loads no extension. That holds only while the definition is the one this extension registered: if pi-subagents reports that registering a `pilotfish-*` role failed, or a `pilotfish-*` agent file exists in the user's or the project's agent folders, do not rely on it and tell the user. `verifier` has a shell, so its "no edits" is an instruction and not a boundary; the executors can write. A shell can also change files that later children read, such as pi's settings or `pilotfish.json`. No role is bound by a gate that runs only in this session: the read-only roles can read any file the user's account can, so do not delegate reads the user has fenced off here. Do not give a bash-capable role a task that tempts it past its brief.
 - Plan review is read-only. Launch `verifier`, which runs commands, only after the Plan is approved.
+- Never launch a `pilotfish-*` role listed at the end of this policy as not registered this session; tell the user instead. Its name is not reserved, so an agent file with that name would run in its place with its own tools.
+
+## Model fallback
+
+When the user configured model chains, they are listed at the end of this policy, one line per role: the registered model first, then the fallbacks in order.
+
+- A pilotfish run failed on its provider when the run's **error or status** (never the child's reply text) shows a rate limit or 429, exhausted quota, an auth failure (401/403), a 5xx, an unavailable model or a connection failure.
+- The next entry is the first entry after the failed run's own model in that role's chain line that is not marked `(unavailable)`. If that model is not in the line (you passed one outside the chain, or the head is marked as overridden or removed by settings), or no such entry follows it, there is no fallback: report it.
+- `scout`, `plan-verifier`, `security-reviewer`: relaunch the same brief with `model: "<next entry>"` and `options: {context: "fresh"}`.
+- `verifier`, `mech-executor`, `executor`, `security-executor`: never relaunch them on your own. A failed run may already have run commands or changed files, and you cannot see whether it did. Report the provider failure, the run id and the next entry in the chain to the user, and wait.
+- Do not relaunch for a task failure, a timeout, a context overflow or a model-scope error (that is a configuration error: report it). After the last entry, stop and report.
+- Fall back only to the next listed entry. A chain does not limit your per-call `model` choice; the user's `modelScope` is the only enforcement.
 
 ## Shape the work first
 
