@@ -15,8 +15,10 @@ import {
 	formatEntry,
 	hasBash,
 	loadRolePrompts,
+	PLACEHOLDER_MODEL,
 	parseModels,
 	pickModel,
+	placeholder,
 	REGISTER_EVENT,
 	ROLES,
 } from "./roles.ts";
@@ -66,6 +68,19 @@ function settingsOverride(settings: any, name: string, provider: string | undefi
 	return undefined;
 }
 
+// pi-subagents matches ids loosely (case; `_`, `.` and runs of `-` as one `-`, trimmed) and also takes
+// a whole "a/b" as a model id under any provider, so check both forms.
+function fakePlaceholderProvider(registry: any, extProviders: readonly string[]): string | undefined {
+	const [p, id] = PLACEHOLDER_MODEL.split("/");
+	if (registry.find(p, id)) return PLACEHOLDER_MODEL;
+	const norm = (x: string) => x.toLowerCase().replace(/[_.]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+	const models: { provider: string; id: string }[] = registry.getAll();
+	const provider = [...extProviders, ...models.map((m) => m.provider)].find((x) => norm(x) === p);
+	if (provider) return provider;
+	const whole = models.find((m) => m.id.split("/").map(norm).join("/") === PLACEHOLDER_MODEL);
+	return whole && `${whole.provider}/${whole.id}`;
+}
+
 export default function (pi: ExtensionAPI) {
 	// A child that loads ambient extensions (a non-pilotfish agent, async, `extensions` unset) must not
 	// take on the main-session policy or register roles. pi-subagents sets this variable in every child.
@@ -76,7 +91,8 @@ export default function (pi: ExtensionAPI) {
 	// Chains of the registered roles, for the policy section: the registered head and the rest
 	// (relaunch order). Settings overrides are looked up per turn, against the current provider.
 	let chains: { name: string; chosen: Entry; rest: Entry[] }[] = [];
-	// Roles not registered this session. Their names are not reserved, so Main is told not to launch them.
+	// Roles not registered this session. Each holds a placeholder (see roles.ts) and Main is told not to
+	// launch it; a per-call `model` together with `output` or `outputMode` would get a placeholder past its guards.
 	let withheld: string[] = [];
 
 	// A named section, not a returned systemPrompt: pi records sections in the transcript and
@@ -108,10 +124,14 @@ export default function (pi: ExtensionAPI) {
 			return `- ${name}: ${[head, ...tail].join(" → ")}`;
 		});
 		const chainNote = lines.length ? `\n\nModel chains (see "Model fallback"):\n${lines.join("\n")}` : "";
+		const fake = withheld.length ? fakePlaceholderProvider(ctx.modelRegistry, providers) : undefined;
 		const withheldNote = withheld.length
 			? `\n\nNot registered this session (never launch these; tell the user): ${withheld.join(", ")}.`
 			: "";
-		event.systemPromptOptions.sections.pilotfish_policy = policy + note + chainNote + withheldNote;
+		const fakeNote = fake
+			? `\n\nA provider named like "${PLACEHOLDER_MODEL.split("/")[0]}" exists (${fake}): the placeholders of unregistered roles could run. Launch none of them.`
+			: "";
+		event.systemPromptOptions.sections.pilotfish_policy = policy + note + chainNote + withheldNote + fakeNote;
 	});
 
 	const dispose = () => {
@@ -129,6 +149,33 @@ export default function (pi: ExtensionAPI) {
 		};
 		dispose(); // a reload must not leave the old instance's names registered
 
+		// true = registered, false = refused (reported), undefined = pi-subagents did not answer.
+		const emit = (name: string, definition: Record<string, unknown>): boolean | undefined => {
+			const request: any = { version: 1, name, definition };
+			pi.events.emit(REGISTER_EVENT, request);
+			if (!request.result) {
+				dispose();
+				say("pi-subagents did not answer the registration event: install it (`pi install npm:pi-subagents`) and start a new session. No pilotfish role is available.", "error");
+				withheld = ROLES.map((r) => `pilotfish-${r}`);
+				return undefined;
+			}
+			if (!request.result.ok) {
+				say(`registering ${name} failed: ${request.result.error?.message ?? request.result.error}`, "error");
+				return false;
+			}
+			registrations.push(request.result.registration);
+			return true;
+		};
+		// Placeholders never enter `chains`; their names stay in `withheld` for the policy section.
+		const reserve = (names: string[], category: (name: string) => string) => {
+			withheld = names;
+			for (const name of names) if (emit(name, placeholder(name, category(name))) === undefined) return;
+			if (!names.length) return;
+			const fake = fakePlaceholderProvider(ctx.modelRegistry, ctx.modelRegistry.getRegisteredProviderIds());
+			if (fake) say(`a provider named like ${PLACEHOLDER_MODEL} exists (${fake}): placeholders could run`, "error");
+		};
+		const ALL = ROLES.map((r) => `pilotfish-${r}`);
+
 		let cfg: Record<string, unknown>;
 		let models;
 		try {
@@ -136,14 +183,16 @@ export default function (pi: ExtensionAPI) {
 			models = parseModels(cfg.models);
 		} catch (e) {
 			say(`${(e as Error).message}; no role registered until it is fixed`, "error");
-			withheld = ROLES.map((r) => `pilotfish-${r}`);
+			reserve(ALL, () => "pilotfish.json invalid");
 			return;
 		}
 		let childExtensions: unknown;
+		let gateInvalid = false;
 		try {
 			childExtensions = checkChildExtensions(cfg);
 		} catch (e) {
 			say(`${(e as Error).message}; treating childExtensions as unset`, "error");
+			gateInvalid = true;
 		}
 		if (models.unknownKeys.length) {
 			say(`pilotfish.json "models" has unknown keys, ignored: ${models.unknownKeys.join(", ")}`, "warning");
@@ -180,7 +229,7 @@ export default function (pi: ExtensionAPI) {
 			prompts = loadRolePrompts();
 		} catch (e) {
 			say(`no roles registered: ${(e as Error).message}`, "error");
-			withheld = ROLES.map((r) => `pilotfish-${r}`);
+			reserve(ALL, () => "role prompts missing");
 			return;
 		}
 		let defs;
@@ -190,6 +239,7 @@ export default function (pi: ExtensionAPI) {
 			// A bad gate path concerns the bash roles only: the read-only roles (the reviewers) still register.
 			say(`${(e as Error).message}; the bash roles are not registered until it is fixed`, "error");
 			defs = buildRegistrations(prompts, undefined, { chosen, omit });
+			gateInvalid = true;
 		}
 		const skipped = ROLES.filter((r) => hasBash(r) && childExtensions == null);
 		if (skipped.length) {
@@ -203,19 +253,9 @@ export default function (pi: ExtensionAPI) {
 
 		const registered = new Set<string>();
 		for (const { name, definition } of defs) {
-			const request: any = { version: 1, name, definition };
-			pi.events.emit(REGISTER_EVENT, request);
-			if (!request.result) {
-				dispose();
-				say("pi-subagents did not answer the registration event: install it (`pi install npm:pi-subagents`) and start a new session. No pilotfish role is available.", "error");
-				withheld = ROLES.map((r) => `pilotfish-${r}`);
-				return;
-			}
-			if (!request.result.ok) {
-				say(`registering ${name} failed: ${request.result.error?.message ?? request.result.error}`, "error");
-				continue;
-			}
-			registrations.push(request.result.registration);
+			const ok = emit(name, definition);
+			if (ok === undefined) return;
+			if (!ok) continue;
 			registered.add(name);
 			const pick = picks[name];
 			if (pick) {
@@ -224,7 +264,15 @@ export default function (pi: ExtensionAPI) {
 				chains.push({ name, ...pick });
 			}
 		}
-		withheld = ROLES.map((r) => `pilotfish-${r}`).filter((n) => !registered.has(n));
+		reserve(
+			ALL.filter((n) => !registered.has(n)),
+			(n) =>
+				hasBash(n.slice("pilotfish-".length) as (typeof ROLES)[number]) && (childExtensions == null || gateInvalid)
+					? gateInvalid ? "childExtensions invalid" : "no childExtensions"
+					: omit.has(n)
+						? "model chain unusable"
+						: "registration failed",
+		);
 	});
 
 	pi.on("session_shutdown", async () => dispose());

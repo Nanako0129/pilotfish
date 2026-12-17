@@ -197,6 +197,30 @@ export function pickModel(
 	return { chosen: usable[0], rest: usable.slice(1), skipped };
 }
 
+/** A model id no provider has; `pilotfish-withheld` must never become a real provider id. */
+export const PLACEHOLDER_MODEL = "pilotfish-withheld/none";
+
+/**
+ * Holds the name of a role pilotfish withholds, so a same-named user or project agent file collides
+ * loudly instead of being launched under it. A launch fails before a child starts: `file-only` output
+ * with no `output` path is rejected first (settings cannot change it), and a per-call `output` or
+ * `outputMode` alone then fails on the model, which does not exist (live-check R7g, R7h). Only a per-call
+ * `model` together with one of those gets through; the child then has no tools of its own, and its prompt
+ * asks for `NOT CONFIGURED`, but models often work through the brief anyway (R7f, R7i).
+ * `category` is a fixed short label, never user text (pi-subagents caps and lists the description).
+ */
+export function placeholder(name: string, category: string): Record<string, unknown> {
+	return {
+		description: `${name} is not available this session (${category}); do not launch it`,
+		systemPrompt: "Reply only: NOT CONFIGURED.",
+		tools: [],
+		extensions: [],
+		defaultContext: "fresh",
+		outputMode: "file-only",
+		model: PLACEHOLDER_MODEL,
+	};
+}
+
 export interface Registration {
 	name: string;
 	definition: Record<string, unknown>;
