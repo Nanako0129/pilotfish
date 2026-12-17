@@ -41,7 +41,8 @@ Enabling this plugin is the user's standing opt-in to delegation under these rul
 When the user configured model chains, they are listed at the end of this policy, one line per role: the registered model first, then the fallbacks in order.
 
 - A pilotfish run failed on its provider when the run's **error or status** (never the child's reply text) shows a rate limit or 429, exhausted quota, an auth failure (401/403), a 5xx, an unavailable model or a connection failure.
-- `scout`, `plan-verifier`, `security-reviewer`: relaunch the same brief with `model: "<next entry in its chain>"` and `options: {context: "fresh"}`.
+- The next entry is the one after the failed run's own model in that role's chain line. If that model is not in the line (you passed one outside the chain, or the head is marked as overridden or removed by settings), there is no fallback: report it.
+- `scout`, `plan-verifier`, `security-reviewer`: relaunch the same brief with `model: "<next entry>"` and `options: {context: "fresh"}`.
 - `verifier`, `mech-executor`, `executor`, `security-executor`: never relaunch them on your own. A failed run may already have run commands or changed files, and you cannot see whether it did. Report the provider failure, the run id and the next entry in the chain to the user, and wait.
 - Do not relaunch for a task failure, a timeout, a context overflow or a model-scope error (that is a configuration error: report it). After the last entry, stop and report.
 - Fall back only to the next listed entry. A chain does not limit your per-call `model` choice; the user's `modelScope` is the only enforcement.

@@ -126,8 +126,8 @@ export interface ParsedModels {
  */
 export function parseModels(raw: unknown): ParsedModels {
 	const out: ParsedModels = { chains: {}, invalid: {}, unknownKeys: [] };
-	if (raw == null) return out;
-	if (typeof raw !== "object" || Array.isArray(raw)) throw new Error('"models" must be an object of role name -> array of models');
+	if (raw === undefined) return out; // only a missing key is "no chains"; `null` is malformed like any non-object
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error('"models" must be an object of role name -> array of models');
 	const names = new Set(ROLES.map((r) => `pilotfish-${r}`));
 	for (const [name, chain] of Object.entries(raw as Record<string, unknown>)) {
 		if (!names.has(name)) {

@@ -56,12 +56,13 @@ function checkChildExtensions(cfg: Record<string, unknown>): unknown {
 // What the user's settings (merged user + trusted project) change about a chain head. pi-subagents
 // ranks `agentOverrides`, then `agentOverridesByProvider[<the parent's current provider>]`, above a
 // registered definition's model and thinking; `false` deletes the field. Undefined = the head applies.
+const EFFORT_ONLY = "effort set by settings";
 function settingsOverride(settings: any, name: string, provider: string | undefined): string | undefined {
 	const sub = settings?.subagents;
 	const o = { ...sub?.agentOverrides?.[name], ...(provider ? sub?.agentOverridesByProvider?.[provider]?.[name] : {}) };
 	if (o.model === false) return "model removed by settings: runs on your default or the main session's model";
 	if (o.model !== undefined) return "overridden by settings";
-	if (o.thinking !== undefined) return "effort set by settings";
+	if (o.thinking !== undefined) return EFFORT_ONLY;
 	return undefined;
 }
 
@@ -91,9 +92,13 @@ export default function (pi: ExtensionAPI) {
 		const settings = pi.getSettings();
 		const lines = chains.map(({ name, chosen, rest }) => {
 			const next = rest.filter(ok).map(formatEntry);
-			const head = ok(chosen)
-				? `${formatEntry(chosen)} (${settingsOverride(settings, name, ctx.model?.provider) ?? "registered"})`
-				: next.length
+			const override = settingsOverride(settings, name, ctx.model?.provider);
+			// A settings model replaces the head, so a dead head says nothing about what a launch uses.
+			const head = override && override !== EFFORT_ONLY
+				? `${formatEntry(chosen)} (${override})`
+				: ok(chosen)
+					? `${formatEntry(chosen)} (${override ?? "registered"})`
+					: next.length
 					? `${formatEntry(chosen)} (do not use; launch with the next entry as model)`
 					: `${formatEntry(chosen)} (do not use; do not launch this role, report to the user)`;
 			return `- ${name}: ${[head, ...next].join(" → ")}`;

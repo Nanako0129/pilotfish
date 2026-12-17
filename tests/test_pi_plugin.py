@@ -180,8 +180,8 @@ class PiModelChainsTest(unittest.TestCase):
                 self.assertIn("err", call("parseEntry", bad))
 
     def test_models_are_validated_per_role(self) -> None:
-        self.assertEqual(ok(call("parseModels", None)), {"chains": {}, "invalid": {}, "unknownKeys": []})
-        for bad in ("x", [], 3):
+        self.assertEqual(ok(call("parseModels", UNSET)), {"chains": {}, "invalid": {}, "unknownKeys": []})
+        for bad in ("x", [], 3, None):  # JSON null too: only a missing key means "no chains"
             with self.subTest(bad=bad):
                 self.assertIn("err", call("parseModels", bad))  # caller then registers no role
         out = ok(call("parseModels", {
