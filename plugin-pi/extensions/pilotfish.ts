@@ -76,6 +76,8 @@ export default function (pi: ExtensionAPI) {
 	// Chains of the registered roles, for the policy section: the registered head and the rest
 	// (relaunch order). Settings overrides are looked up per turn, against the current provider.
 	let chains: { name: string; chosen: Entry; rest: Entry[] }[] = [];
+	// Roles not registered this session. Their names are not reserved, so Main is told not to launch them.
+	let withheld: string[] = [];
 
 	// A named section, not a returned systemPrompt: pi records sections in the transcript and
 	// patches only changed ones, while a returned systemPrompt is invisible there (docs/extensions.md).
@@ -106,13 +108,17 @@ export default function (pi: ExtensionAPI) {
 			return `- ${name}: ${[head, ...tail].join(" → ")}`;
 		});
 		const chainNote = lines.length ? `\n\nModel chains (see "Model fallback"):\n${lines.join("\n")}` : "";
-		event.systemPromptOptions.sections.pilotfish_policy = policy + note + chainNote;
+		const withheldNote = withheld.length
+			? `\n\nNot registered this session (never launch these; tell the user): ${withheld.join(", ")}.`
+			: "";
+		event.systemPromptOptions.sections.pilotfish_policy = policy + note + chainNote + withheldNote;
 	});
 
 	const dispose = () => {
 		for (const r of registrations) r.dispose();
 		registrations = [];
 		chains = [];
+		withheld = [];
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -130,6 +136,7 @@ export default function (pi: ExtensionAPI) {
 			models = parseModels(cfg.models);
 		} catch (e) {
 			say(`${(e as Error).message}; no role registered until it is fixed`, "error");
+			withheld = ROLES.map((r) => `pilotfish-${r}`);
 			return;
 		}
 		let childExtensions: unknown;
@@ -173,6 +180,7 @@ export default function (pi: ExtensionAPI) {
 			prompts = loadRolePrompts();
 		} catch (e) {
 			say(`no roles registered: ${(e as Error).message}`, "error");
+			withheld = ROLES.map((r) => `pilotfish-${r}`);
 			return;
 		}
 		let defs;
@@ -193,12 +201,14 @@ export default function (pi: ExtensionAPI) {
 			);
 		}
 
+		const registered = new Set<string>();
 		for (const { name, definition } of defs) {
 			const request: any = { version: 1, name, definition };
 			pi.events.emit(REGISTER_EVENT, request);
 			if (!request.result) {
 				dispose();
 				say("pi-subagents did not answer the registration event: install it (`pi install npm:pi-subagents`) and start a new session. No pilotfish role is available.", "error");
+				withheld = ROLES.map((r) => `pilotfish-${r}`);
 				return;
 			}
 			if (!request.result.ok) {
@@ -206,6 +216,7 @@ export default function (pi: ExtensionAPI) {
 				continue;
 			}
 			registrations.push(request.result.registration);
+			registered.add(name);
 			const pick = picks[name];
 			if (pick) {
 				const override = settingsOverride(pi.getSettings(), name, ctx.model?.provider);
@@ -213,6 +224,7 @@ export default function (pi: ExtensionAPI) {
 				chains.push({ name, ...pick });
 			}
 		}
+		withheld = ROLES.map((r) => `pilotfish-${r}`).filter((n) => !registered.has(n));
 	});
 
 	pi.on("session_shutdown", async () => dispose());
