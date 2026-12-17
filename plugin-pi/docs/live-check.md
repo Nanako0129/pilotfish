@@ -79,6 +79,8 @@ One run, 2026-12-17, same versions and harness as the model-chain rows, from the
 | R11 | `.pi/agents/pilotfish-scout.md` present; launch an unrelated agent `probe-ok` | Recorded: the unrelated launch failed with the same collision error. A colliding file stops every `subagent` launch until it is removed |
 | R12 | `models.json` defines provider `pilotfish-withheld` | Passed: startup reported `a provider named like pilotfish-withheld/none exists`, and the policy section carried the warning |
 | R12b–c | `models.json` provider `pilotfish--withheld_` (a), with every role registered (b) and with bash roles withheld (c) | Passed: no warning when nothing is withheld; warned when placeholders exist (normalised match) |
+| R12d | `models.json` provider `orx` with model id `pilotfish-withheld/none-20261217`, bash roles withheld (after CodeRabbit review on #116) | Passed: warned (a trailing date stamp is ignored, as pi-subagents does) |
+| R15 | A temp extension registers a runtime agent `pilotfish-executor` first, so the executor placeholder cannot register | Passed: the policy added `Their names are not held for pilotfish-executor: an agent file with that name would run in its place.` |
 | R13 | `resume` of an earlier run of a now-withheld role | Not observable: a foreground run cannot be resumed (`Async run not found`), and every async run failed at runner startup in this environment (below) |
 | R14 | Role prompts unreadable (temp copy of plugin-pi, `chmod 000` on one role file) | Passed: seven placeholders (`role prompts missing`); dispatch rejected by the `file-only` check |
 

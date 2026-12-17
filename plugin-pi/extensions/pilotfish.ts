@@ -77,7 +77,9 @@ function fakePlaceholderProvider(registry: any, extProviders: readonly string[])
 	const models: { provider: string; id: string }[] = registry.getAll();
 	const provider = [...extProviders, ...models.map((m) => m.provider)].find((x) => norm(x) === p);
 	if (provider) return provider;
-	const whole = models.find((m) => m.id.split("/").map(norm).join("/") === PLACEHOLDER_MODEL);
+	// pi-subagents also accepts a trailing date stamp on an id (`-YYYYMMDD` or `-YYYY-MM-DD`).
+	const undated = (x: string) => x.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
+	const whole = models.find((m) => undated(m.id.split("/").map(norm).join("/")) === PLACEHOLDER_MODEL);
 	return whole && `${whole.provider}/${whole.id}`;
 }
 
@@ -94,6 +96,8 @@ export default function (pi: ExtensionAPI) {
 	// Roles not registered this session. Each holds a placeholder (see roles.ts) and Main is told not to
 	// launch it; a per-call `model` together with `output` or `outputMode` would get a placeholder past its guards.
 	let withheld: string[] = [];
+	// Withheld roles whose placeholder could not register either: nothing holds these names.
+	let unheld: string[] = [];
 
 	// A named section, not a returned systemPrompt: pi records sections in the transcript and
 	// patches only changed ones, while a returned systemPrompt is invisible there (docs/extensions.md).
@@ -125,9 +129,11 @@ export default function (pi: ExtensionAPI) {
 		});
 		const chainNote = lines.length ? `\n\nModel chains (see "Model fallback"):\n${lines.join("\n")}` : "";
 		const fake = withheld.length ? fakePlaceholderProvider(ctx.modelRegistry, providers) : undefined;
-		const withheldNote = withheld.length
-			? `\n\nNot registered this session (never launch these; tell the user): ${withheld.join(", ")}.`
-			: "";
+		const withheldNote =
+			(withheld.length ? `\n\nNot registered this session (never launch these; tell the user): ${withheld.join(", ")}.` : "") +
+			(unheld.length
+				? ` Their names are not held for ${unheld.join(", ")}: an agent file with that name would run in its place.`
+				: "");
 		const fakeNote = fake
 			? `\n\nA provider named like "${PLACEHOLDER_MODEL.split("/")[0]}" exists (${fake}): the placeholders of unregistered roles could run. Launch none of them.`
 			: "";
@@ -139,6 +145,7 @@ export default function (pi: ExtensionAPI) {
 		registrations = [];
 		chains = [];
 		withheld = [];
+		unheld = [];
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -169,7 +176,11 @@ export default function (pi: ExtensionAPI) {
 		// Placeholders never enter `chains`; their names stay in `withheld` for the policy section.
 		const reserve = (names: string[], category: (name: string) => string) => {
 			withheld = names;
-			for (const name of names) if (emit(name, placeholder(name, category(name))) === undefined) return;
+			for (const name of names) {
+				const ok = emit(name, placeholder(name, category(name)));
+				if (ok === undefined) return;
+				if (!ok) unheld.push(name);
+			}
 			if (!names.length) return;
 			const fake = fakePlaceholderProvider(ctx.modelRegistry, ctx.modelRegistry.getRegisteredProviderIds());
 			if (fake) say(`a provider named like ${PLACEHOLDER_MODEL} exists (${fake}): placeholders could run`, "error");
