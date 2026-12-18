@@ -2,9 +2,55 @@
 
 A port of pilotfish to [pi](https://github.com/earendil-works/pi) (`@earendil-works/pi-coding-agent`, written against 1.10.0). It gives the main session the pilotfish orchestration policy, and it registers the seven pilotfish roles as agents `pilotfish-<role>` into your installed [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) (written against 0.90.0). The main session delegates with pi-subagents' own `subagent` tool. pilotfish ships no dispatcher, pins no model and imports nothing from pi-subagents: it talks to it through pi-subagents' process-local registration event `pi-subagents:runtime-agent-register:v1`.
 
-It is a preview. `tests/test_pi_plugin.py` covers the role table, the definitions and the docs; [`docs/live-check.md`](docs/live-check.md) lists the live checks and what has been run.
+It is a preview. The repository's [`tests/test_pi_plugin.py`](../tests/test_pi_plugin.py) (one level above this folder) covers the role table, the definitions and the docs; [`docs/live-check.md`](docs/live-check.md) (in this folder) lists the live checks and what has been run.
 
 The policy is a hand rewrite of the Claude Code policy. [`docs/pi-parity.md`](docs/pi-parity.md) maps every rule of the original to the clause that carries it and lists what was not ported.
+
+## Quick start
+
+Five steps; the sections after this one are the reference for each.
+
+1. **Install pi-subagents and this package**, then start a new session:
+
+   ```bash
+   pi install npm:pi-subagents
+   git clone https://github.com/Nanako0129/pilotfish.git
+   pi install "$PWD/pilotfish/plugin-pi"
+   ```
+
+   pi loads a local package from that path without copying it: clone into a folder you keep (not `/tmp`), and `git pull` there to update.
+
+2. **Let the four `bash` roles register.** Create `~/.pi/agent/pilotfish.json` with the absolute paths of the safety extensions those roles should load, or `[]` for none. Until this key exists, `verifier`, `mech-executor`, `executor` and `security-executor` are held by placeholders and are not available (see [`childExtensions`](#childextensions-are-trusted-code)):
+
+   ```json
+   { "childExtensions": ["/Users/me/.pi/agent/extensions/hard-rules.ts"] }
+   ```
+
+3. **Pick models** (optional; without this every role runs on `subagents.defaultModel` if you set one, else on your main session's model). Either one model per role in `settings.json` ([Models and effort](#models-and-effort-your-settings)) or a fallback chain per role in `pilotfish.json` ([Model chains](#model-chains-fallback-arrays)). Use one or the other for a given role.
+
+4. **Restrict providers** with `subagents.modelScope` in `~/.pi/agent/settings.json` ([Provider scope](#provider-scope-you-must-configure-modelscope)). pilotfish has no provider guard of its own; without this block nothing stops a role from running on a provider an extension changed. `pi --list-models` does not mark which providers an extension registers: see [Which providers are safe](#which-providers-are-safe).
+
+5. **Check it works.** Start a new session (or `/reload`) and read the `pilotfish:` lines at start-up: no line means every role registered. Then ask the main session to run `subagent({action: "list"})`: you should see seven `pilotfish-*` runtime agents with their normal descriptions. A description that starts `pilotfish-<role> is not available this session` is a placeholder; the table below says why.
+
+### When a role is missing
+
+| Start-up message (`pilotfish: ...`) | Cause | Fix |
+|---|---|---|
+| `pi-subagents did not answer the registration event` | pi-subagents not installed or not loaded | `pi install npm:pi-subagents`, new session |
+| `pilotfish-mech-executor, ... not registered: they run bash` | `childExtensions` unset | Step 2 |
+| `childExtensions entries must be absolute paths ...` or `childExtensions must not point inside a pilotfish-pi package`, then `the bash roles are not registered until it is fixed` | A relative path, `builtin:*`, or a path inside a pilotfish-pi package | Use absolute paths to your own extensions |
+| `"childExtensions" must be an array ...; treating childExtensions as unset` | `childExtensions` is not an array of strings | Fix the value |
+| `cannot parse .../pilotfish.json`, `must be a JSON object`, a read error such as `EACCES` or `EISDIR`, or `"models" must be an object ...; no role registered` | The file is unreadable, or it or its `models` key is malformed | Fix the JSON; every role is a placeholder until then |
+| `pilotfish-<role> not registered: its "models" chain is invalid (...)` | Empty array, an entry without `provider/`, a model listed twice | Fix that chain |
+| `pilotfish-<role> not registered: no usable model in its chain (...)` | Every entry is unknown, not logged in, virtual, or on an extension-changed provider (reasons listed) | `pi --list-models`, log in, or change the chain |
+| `pilotfish-<role>: skipped ...; using ...` | Some entries were skipped and the role is registered with the named model, unless a later line says otherwise for it (`the bash roles are not registered`, `no roles registered`, `registering ... failed`), in which case it is a placeholder | Nothing, or tidy the chain |
+| `... overridden by settings` / `model removed by settings ...` / `effort set by settings`, each `..., over the head of its "models" chain` | `agentOverrides`, or `agentOverridesByProvider` for the main session's current provider, sets a model (`false` removes it) or a thinking level for a chained role | Keep one of the two |
+| `no roles registered: pilotfish: agents/pilotfish-<role>.md needs frontmatter ...` or a read error on a role file | The package's role prompts are missing or broken (every role is a placeholder) | Reinstall or `git pull` the package |
+| `pilotfish.json "models" has unknown keys, ignored: ...` | A key under `models` that is not one of the seven role names | Fix the name (`pilotfish-<role>`) |
+| `registering pilotfish-<role> failed: ...` | pi-subagents refused the definition (another runtime agent holds the name, or its cap) | Read the reason; the policy says if the name is left free |
+| `a provider named like pilotfish-withheld/none exists` | A provider or model id matches the placeholder model | Rename that provider or model |
+
+`subagent` launches and `list` (step 5) all failing with `Runtime agent 'pilotfish-<role>' collides with configured agent ...` means an agent file with that name is in your or the project's agent folder: remove or rename it.
 
 ## What it installs
 
@@ -40,11 +86,20 @@ pi install "$PWD/pilotfish/plugin-pi"        # every session
 pi -e "$PWD/pilotfish/plugin-pi"             # one run only
 ```
 
-Check and remove: `pi list`, `pi remove "$PWD/pilotfish/plugin-pi"`. Start a new session after installing.
+Check and remove: `pi list`, `pi remove "$PWD/pilotfish/plugin-pi"`. Then follow [Quick start](#quick-start) steps 2 to 5 before relying on the roles.
 
 ## Models and effort: your settings
 
-pilotfish names no model. Each role gets its model and thinking level from pi-subagents' settings, strongest first:
+pilotfish names no model. There are two ways to give a role its model; **use one per role**, because an `agentOverrides` (or `agentOverridesByProvider`) model replaces the head of a `pilotfish.json` chain (see Settings win below):
+
+| Way | Where | Gives you |
+|---|---|---|
+| One model per role | `subagents.agentOverrides` in `settings.json` (this section) | A fixed model and effort |
+| A fallback chain per role | `models` in `pilotfish.json` ([Model chains](#model-chains-fallback-arrays)) | A model picked at start-up from a list, and a next entry after a provider failure |
+
+The policy means the four review and security roles (`plan-verifier`, `verifier`, `security-reviewer`, `security-executor`) for a strong model, has the main session say so whenever a review ran on a model not stronger than the executor's, and sets effort floors: `verifier` and `plan-verifier` at least `medium`, `security-reviewer` at least `high`. A common split, a suggestion only: a cheap model for `scout` and `mech-executor`, a capable one for `executor`, the strongest for the four review and security roles. Nothing enforces any of this.
+
+Each role gets its model and thinking level from these sources, strongest first:
 
 1. `model: "provider/id[:level]"` on one `subagent` call (the `:level` suffix is the effort: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). The main session may pick any model and effort for a call.
 2. `subagents.agentOverridesByProvider`, the provider-scoped form of the next entry.
@@ -125,11 +180,22 @@ Why it matters: a pilotfish role runs with `extensions: []`. If a model's provid
 ```
 
 - Agent keys are exact names, not globs: all seven are listed, and a test keeps this list equal to the role table.
+- With only these per-agent lists (no top-level `allow`), only the seven `pilotfish-*` agents are restricted; your other pi-subagents agents are not affected (pi-subagents `docs/models.md`).
+- With `strict: true`, a role with no model of its own (no chain, no `agentOverrides` or `agentOverridesByProvider`) runs on `subagents.defaultModel`, else on the main session's model, and is rejected whenever that model's provider is outside the list. Give every role a model, or keep `defaultModel` and the main session on allowed providers.
 - Do not use `inherit` or `scoped` in these lists: they expand to the parent's model, which may be the very provider you are excluding. `strict: true` is required: without it, models from `defaultModel`, overrides and the parent only warn.
 - **A trusted project's `subagents.modelScope` replaces yours completely.** Copy the seven `pilotfish-*` entries into every project that defines one. Treat a change to `.pi/settings.json` made by a child (a role with `bash` can write it) as a stop-and-review event.
 - The list is a fixed set of names. An extension you add later, or one that re-points a provider you allowed, goes undetected: re-check the lists whenever you add an extension.
 - A call with `agentScope: "project"` drops your user scope for that call; the policy forbids the main session to pass it, but nothing enforces that.
 - At each turn the main session is also told which providers extensions registered ("never use these providers for pilotfish roles"). That is a signal, not enforcement.
+
+### Which providers are safe
+
+`pi --list-models` lists every provider together and does not say which ones an extension registers or changes. To find them:
+
+- Start a session and find the line starting `Providers registered or changed by extensions in this session:` in the `pilotfish_policy` section (absent when there are none). This is the reliable source: it is what pi itself reports.
+- As a partial hint only, search extension code for `registerProvider`, following symlinks and including installed packages, e.g. `grep -Rl registerProvider ~/.pi/agent/extensions ~/.pi/agent/npm/node_modules ~/.pi/agent/git .pi/extensions 2>/dev/null`. It can miss providers changed in other ways.
+
+Leave those providers out of `modelScope` and out of every chain; pilotfish skips chain entries on them anyway, but `agentOverrides` and per-call models are not filtered.
 
 ## `childExtensions` are trusted code
 
@@ -140,7 +206,7 @@ A pilotfish role runs with `extensions: []`: your own safety extensions (a hard-
 ```
 
 - List the absolute paths of the safety extensions to load into those four roles (they become the definition's `subagentOnlyExtensions`), or `[]` to run them without any. The file is read at each session start: start a new session or `/reload` after editing it.
-- Entries must be absolute paths; relative paths, `builtin:*` and anything inside a copy of the `pilotfish-pi` package (this one, another worktree or a clone, found by its `package.json`) are refused, and then no role is registered. A malformed file is reported and treated as unset.
+- Entries must be absolute paths; relative paths, `builtin:*` and anything inside a copy of the `pilotfish-pi` package (this one, another worktree or a clone, found by its `package.json`) are refused: the bash roles are then held by placeholders, and the read-only roles still register. A `childExtensions` value that is not an array of strings is reported and treated as unset. A `pilotfish.json` that does not parse, or is not an object, registers no role at all.
 - A listed extension is code that runs with the role's rights and can change its tool set (`setActiveTools`, tool overrides), so list only code you trust.
 
 ## What is enforced, and what is not
