@@ -20,7 +20,7 @@ Five steps; the sections after this one are the reference for each.
 
    pi loads a local package from that path without copying it: clone into a folder you keep (not `/tmp`), and `git pull` there to update.
 
-2. **Let the four `bash` roles register.** Create `~/.pi/agent/pilotfish.json` with the absolute paths of the safety extensions those roles should load, or `[]` for none. Until this key exists, `verifier`, `mech-executor`, `executor` and `security-executor` are held by placeholders and are not available (see [`childExtensions`](#childextensions-are-trusted-code)):
+2. **Let the four `bash` roles register.** Create `~/.pi/agent/pilotfish.json` with the absolute paths of the safety extensions those roles should load, or `[]` for none. Until this key exists, `verifier`, `mech-executor`, `executor` and `security-executor` are held by placeholders and are not available (unless a placeholder itself cannot register; pilotfish then says the name is not held, see [What is enforced](#what-is-enforced-and-what-is-not)) (see [`childExtensions`](#childextensions-are-trusted-code)):
 
    ```json
    { "childExtensions": ["/Users/me/.pi/agent/extensions/hard-rules.ts"] }
@@ -40,7 +40,7 @@ Five steps; the sections after this one are the reference for each.
 | `pilotfish-mech-executor, ... not registered: they run bash` | `childExtensions` unset | Step 2 |
 | `childExtensions entries must be absolute paths ...` or `childExtensions must not point inside a pilotfish-pi package`, then `the bash roles are not registered until it is fixed` | A relative path, `builtin:*`, or a path inside a pilotfish-pi package | Use absolute paths to your own extensions |
 | `"childExtensions" must be an array ...; treating childExtensions as unset` | `childExtensions` is not an array of strings | Fix the value |
-| `cannot parse .../pilotfish.json`, `must be a JSON object`, a read error such as `EACCES` or `EISDIR`, or `"models" must be an object ...; no role registered` | The file is unreadable, or it or its `models` key is malformed | Fix the JSON; every role is a placeholder until then |
+| `cannot parse .../pilotfish.json`, `must be a JSON object`, a read error such as `EACCES` or `EISDIR`, or `"models" must be an object ...; no role registered` | The file is unreadable, or it or its `models` key is malformed | Fix the JSON; every role is a placeholder until then, unless a placeholder cannot register |
 | `pilotfish-<role> not registered: its "models" chain is invalid (...)` | Empty array, an entry without `provider/`, a model listed twice | Fix that chain |
 | `pilotfish-<role> not registered: no usable model in its chain (...)` | Every entry is unknown, not logged in, virtual, or on an extension-changed provider (reasons listed) | `pi --list-models`, log in, or change the chain |
 | `pilotfish-<role>: skipped ...; using ...` | Some entries were skipped and the role is registered with the named model, unless a later line says otherwise for it (`the bash roles are not registered`, `no roles registered`, `registering ... failed`), in which case it is a placeholder | Nothing, or tidy the chain |
@@ -192,7 +192,13 @@ Why it matters: a pilotfish role runs with `extensions: []`. If a model's provid
 
 `pi --list-models` lists every provider together and does not say which ones an extension registers or changes. To find them:
 
-- Start a session and find the line starting `Providers registered or changed by extensions in this session:` in the `pilotfish_policy` section (absent when there are none). This is the reliable source: it is what pi itself reports.
+- The `pilotfish_policy` section is built when a turn starts, so send one message first. The simplest way to see it is a one-shot run in JSON mode, which prints the system prompt sections; the line is absent when no extension registers a provider:
+
+  ```bash
+  pi --mode json -p "hi" | grep -o 'Providers registered or changed by extensions in this session: [^"\\]*\. Never' | sort -u
+  ```
+
+  This is the reliable source: it is the list pi itself reports.
 - As a partial hint only, search extension code for `registerProvider`, following symlinks and including installed packages, e.g. `grep -Rl registerProvider ~/.pi/agent/extensions ~/.pi/agent/npm/node_modules ~/.pi/agent/git .pi/extensions 2>/dev/null`. It can miss providers changed in other ways.
 
 Leave those providers out of `modelScope` and out of every chain; pilotfish skips chain entries on them anyway, but `agentOverrides` and per-call models are not filtered.
@@ -206,7 +212,7 @@ A pilotfish role runs with `extensions: []`: your own safety extensions (a hard-
 ```
 
 - List the absolute paths of the safety extensions to load into those four roles (they become the definition's `subagentOnlyExtensions`), or `[]` to run them without any. The file is read at each session start: start a new session or `/reload` after editing it.
-- Entries must be absolute paths; relative paths, `builtin:*` and anything inside a copy of the `pilotfish-pi` package (this one, another worktree or a clone, found by its `package.json`) are refused: the bash roles are then held by placeholders, and the read-only roles still register. A `childExtensions` value that is not an array of strings is reported and treated as unset. A `pilotfish.json` that does not parse, or is not an object, registers no role at all.
+- Entries must be absolute paths; relative paths, `builtin:*` and anything inside a copy of the `pilotfish-pi` package (this one, another worktree or a clone, found by its `package.json`) are refused: the bash roles are then held by placeholders (unless a placeholder cannot register), and the read-only roles still register. A `childExtensions` value that is not an array of strings is reported and treated as unset. A `pilotfish.json` that does not parse, or is not an object, registers no role at all.
 - A listed extension is code that runs with the role's rights and can change its tool set (`setActiveTools`, tool overrides), so list only code you trust.
 
 ## What is enforced, and what is not
