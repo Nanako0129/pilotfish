@@ -163,6 +163,21 @@ class PiRolesTest(unittest.TestCase):
             self.assertIn("err", call("checkExtension", str(Path(copy) / "extensions" / "pilotfish.ts")))
 
 
+class PiPlaceholderTest(unittest.TestCase):
+    def test_placeholder_holds_a_name_and_cannot_run(self) -> None:
+        d = ok(call("placeholder", "pilotfish-executor", "no childExtensions"))
+        self.assertEqual(d, {
+            "description": "pilotfish-executor is not available this session (no childExtensions); do not launch it",
+            "systemPrompt": "Reply only: NOT CONFIGURED.",
+            "tools": [],  # an explicit empty allowlist, never omitted (omitted = pi's default tools)
+            "extensions": [],
+            "defaultContext": "fresh",
+            "outputMode": "file-only",  # no `output`: rejected before the model step; settings cannot change it
+            "model": "pilotfish-withheld/none",
+        })
+        self.assertEqual(call("PLACEHOLDER_MODEL"), {"ok": "pilotfish-withheld/none"})
+
+
 class PiModelChainsTest(unittest.TestCase):
     def test_entry_syntax(self) -> None:
         cases = {
