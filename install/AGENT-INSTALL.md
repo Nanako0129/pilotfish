@@ -182,7 +182,7 @@ for LEGACY_BACKUP in "$LEGACY_BACKUPS"/settings.json.pilotfish-* \
     MIGRATED_BACKUP="$BACKUPS/$LEGACY_NAME"
     if [ ! -e "$MIGRATED_BACKUP" ] && [ ! -L "$MIGRATED_BACKUP" ]; then
       pilotfish_backup_file "$LEGACY_BACKUP" "$MIGRATED_BACKUP" \
-        "$BACKUPS/.pilotfish-migrate-$LEGACY_NAME.tmp" "retained $LEGACY_NAME"
+        "$BACKUPS/.pilotfish-migrate-$STAMP-$LEGACY_NAME.tmp" "retained $LEGACY_NAME"
     fi
   fi
 done

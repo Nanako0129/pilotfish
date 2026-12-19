@@ -5733,6 +5733,26 @@ class PolicyContractTests(unittest.TestCase):
                     (config / "pilotfish-backups" / legacy_settings).read_bytes(), pristine
                 )
 
+            with self.subTest(case="temporary file left by an interrupted run does not stop a rerun"):
+                config, original = prepare(
+                    "migrate-stale-temp", claude=markers, legacy={legacy_settings: pristine}
+                )
+                (config / "pilotfish-backups").mkdir()
+                # Left by a run killed between its copy and its move: with and without a stamp.
+                stale = [
+                    f".pilotfish-migrate-{legacy_settings}.tmp",
+                    f".pilotfish-migrate-20260823-020300-{legacy_settings}.tmp",
+                ]
+                for name in stale:
+                    (config / "pilotfish-backups" / name).write_bytes(b"partial\n")
+                resumed, sentinel = run(config, first_stamp)
+                self.assertEqual(resumed.returncode, 0, resumed.stderr)
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(
+                    (config / "pilotfish-backups" / legacy_settings).read_bytes(), pristine
+                )
+                self.assertEqual(listing(config, ".pilotfish-*.tmp"), sorted(stale))
+
             with self.subTest(case="differing copy in new folder stops"):
                 config, original = prepare(
                     "migrate-differs",
