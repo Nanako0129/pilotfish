@@ -345,7 +345,7 @@ claude plugin uninstall --scope user pilotfish@pilotfish
 claude plugin marketplace remove --scope user pilotfish
 ```
 
-重啟 Claude Code。若要恢復 legacy global installation，只能依照 legacy runbook 還原遷移時建立且已審閱的 backup；絕對不要同時使用兩種安裝方式。
+重啟 Claude Code。若要恢復 legacy global installation，只能依照 legacy runbook 還原遷移時建立且已審閱的 backup；絕對不要同時使用兩種安裝方式。該 backup 位於 `$CFG/pilotfish-backups/pilotfish-global-<stamp>/`；在 backup 移到該處之前進行的遷移，則把它留在 `$CFG/backups/pilotfish-global-<stamp>/`（若仍存在）。
 
 從第二個支援 Plugin 的 release 開始，請選擇先前版本 `A.B.C`，其 root `vA.B.C` 與 Plugin `pilotfish--vA.B.C` tags 必須指向同一個已審閱的 pilotfish version。接著從該 immutable root tag 重新安裝：
 

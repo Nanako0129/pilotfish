@@ -818,9 +818,18 @@ class PluginHookTests(unittest.TestCase):
         activation = (ROOT / "install" / "ACTIVATION-INSTALL.md").read_text(encoding="utf-8")
         self.assertIn("`$CFG/pilotfish-backups/pilotfish-activation/history/`", activation)
         # `$CFG/backups` may appear only where a runbook names it as the old location.
+        old_global = "`$CFG/backups/pilotfish-global-<stamp>/`"
+        for name, heading in (
+            ("PLUGIN-INSTALL.md", "## Manual rollback"),
+            ("PLUGIN-INSTALL.zh-TW.md", "## 手動 rollback"),
+        ):
+            plugin = (ROOT / "install" / name).read_text(encoding="utf-8")
+            rollback = plugin[plugin.index(heading) :].split("\n## ", 1)[0]
+            self.assertIn("`$CFG/pilotfish-backups/pilotfish-global-<stamp>/`", rollback, name)
+            self.assertIn(old_global, rollback, name)
         allowed = {
-            "PLUGIN-INSTALL.md": (),
-            "PLUGIN-INSTALL.zh-TW.md": (),
+            "PLUGIN-INSTALL.md": (old_global,),
+            "PLUGIN-INSTALL.zh-TW.md": (old_global,),
             "ACTIVATION-INSTALL.md": (
                 "write history backups to `$CFG/backups/`: Claude Code manages that",
                 "`$CFG/backups/pilotfish-activation/history/`, if they still exist.",

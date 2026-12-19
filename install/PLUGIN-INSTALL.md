@@ -334,7 +334,7 @@ claude plugin uninstall --scope user pilotfish@pilotfish
 claude plugin marketplace remove --scope user pilotfish
 ```
 
-Restart Claude Code. If you need the legacy global installation again, restore only the reviewed backup made during migration by following the legacy runbook; never run both installation methods together.
+Restart Claude Code. If you need the legacy global installation again, restore only the reviewed backup made during migration by following the legacy runbook; never run both installation methods together. That backup is in `$CFG/pilotfish-backups/pilotfish-global-<stamp>/`; a migration made before backups moved there left it in `$CFG/backups/pilotfish-global-<stamp>/`, if it still exists.
 
 From the second Plugin-capable release onward, choose a prior `A.B.C` release whose root `vA.B.C` and Plugin `pilotfish--vA.B.C` tags identify the same reviewed pilotfish version. Then reinstall from that immutable root tag:
 
