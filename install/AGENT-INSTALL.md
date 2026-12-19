@@ -136,6 +136,15 @@ pilotfish_retained_label() {
   esac
 }
 
+# CLAUDE.md, if present, must be a readable regular file. Check it before any backup is
+# written: otherwise pilotfish looks not installed and the settings backup below would be
+# named as a pre-install baseline while holding pilotfish's own values.
+if { [ -e "$CFG/CLAUDE.md" ] || [ -L "$CFG/CLAUDE.md" ]; } && \
+    { [ -L "$CFG/CLAUDE.md" ] || [ ! -f "$CFG/CLAUDE.md" ] || [ ! -r "$CFG/CLAUDE.md" ]; }; then
+  echo "Stop: CLAUDE.md must be a readable regular file." >&2
+  exit 1
+fi
+
 # Backups already in $CFG/pilotfish-backups/: check them all before anything is copied.
 for RETAINED_BACKUP in "$BACKUPS"/settings.json.pilotfish-* \
     "$BACKUPS"/CLAUDE.md.pilotfish-*; do

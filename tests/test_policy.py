@@ -5803,6 +5803,51 @@ class PolicyContractTests(unittest.TestCase):
                     [baseline_name, upgrade_name],
                 )
 
+            upgrade_name = f"settings.json.pilotfish-upgrade-{legacy_stamp}"
+            for problem in ("symlink", "unreadable"):
+                with self.subTest(case="bad CLAUDE.md stops before any backup", problem=problem):
+                    if problem == "unreadable" and os.geteuid() == 0:
+                        self.skipTest("root can read a mode-000 file")
+                    config, original = prepare(
+                        f"bad-claude-{problem}",
+                        claude=markers,
+                        legacy={legacy_claude: b"old policy\n"},
+                        current={upgrade_name: b'{"model":"opus"}\n'},
+                    )
+                    claude_path = config / "CLAUDE.md"
+                    if problem == "symlink":
+                        target = config.parent / "real-CLAUDE.md"
+                        target.write_bytes(markers)
+                        claude_path.unlink()
+                        claude_path.symlink_to(target)
+                    else:
+                        claude_path.chmod(0)
+                    try:
+                        stopped, sentinel = run(config, first_stamp)
+                    finally:
+                        if problem == "unreadable":
+                            claude_path.chmod(0o644)
+                    assert_stopped(stopped, sentinel, config, original)
+                    self.assertIn(b"CLAUDE.md must be a readable regular file", stopped.stderr)
+                    self.assertEqual(
+                        sorted(path.name for path in (config / "pilotfish-backups").iterdir()),
+                        [upgrade_name],
+                    )
+
+            with self.subTest(case="symlinked settings.json with a baseline still upgrades"):
+                baseline_name = f"settings.json.pilotfish-{legacy_stamp}"
+                config, original = prepare(
+                    "linked-settings", claude=markers, current={baseline_name: pristine}
+                )
+                target = config.parent / "real-settings.json"
+                target.write_bytes(original["settings.json"])
+                (config / "settings.json").unlink()
+                (config / "settings.json").symlink_to(target)
+                linked, sentinel = run(config, first_stamp)
+                self.assertEqual(linked.returncode, 0, linked.stderr)
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [baseline_name])
+
             with self.subTest(case="temporary path collision"):
                 config, original = prepare("temp-collision")
                 temp = config / "pilotfish-backups" / f".pilotfish-settings-{first_stamp}.tmp"
