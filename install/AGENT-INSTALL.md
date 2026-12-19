@@ -228,9 +228,9 @@ fi
 mkdir -p "$CFG/agents"
 ```
 
-This block must exit `0` before Steps 3.2–3.4 may begin. If an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file, if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, or if a required destination collides, stop and do not change settings, agent files, or `CLAUDE.md`. A source that did not exist requires no backup.
+This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` exists but is a symlink, unreadable, or not a regular file, if an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file, if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, or if a required destination collides, stop and do not change settings, agent files, or `CLAUDE.md`. A source that did not exist requires no backup.
 
-> **Note:** If `$CFG/settings.json` did not exist before this install (fresh machine), there is no settings backup — record in your final summary that the pre-install state had **no `model` key**, so a future uninstall knows to *remove* the key rather than restore a value.
+> **Note:** If `$CFG/settings.json` did not exist before this install (fresh machine), there is no settings backup — record in your final summary that the pre-install state had **no `model` key**. A future uninstall finds no baseline and asks whether to remove `model` or keep it; this record is the evidence for answering *remove*.
 
 > **Note:** A settings backup named `settings.json.pilotfish-upgrade-<stamp>` was made when pilotfish was already installed and no earlier settings backup could be found. It holds pilotfish's values, not the pre-install state. Say so in your final summary.
 

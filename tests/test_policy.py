@@ -5882,6 +5882,10 @@ class PolicyContractTests(unittest.TestCase):
             self.assertIn("get confirmation", uninstall)
             self.assertIn("the pre-install value is unknown", uninstall)
             self.assertNotIn("If no baseline backup exists, or", uninstall)
+            self.assertNotIn("knows to *remove* the key", installer)
+            self.assertIn("this record is the evidence for answering *remove*", installer)
+            stop_rule = installer[installer.index("This block must exit `0`") :].split("\n\n", 1)[0]
+            self.assertIn("If `$CFG/CLAUDE.md` exists but is a symlink, unreadable", stop_rule)
             self.assertIn("`$CFG/pilotfish-backups/`", uninstall)
 
     def test_fresh_install_defaults_to_opus_with_sonnet_fallback(self) -> None:
