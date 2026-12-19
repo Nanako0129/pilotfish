@@ -5705,6 +5705,34 @@ class PolicyContractTests(unittest.TestCase):
                 )
                 self.assertEqual((config / "backups" / legacy_settings).read_bytes(), pristine)
 
+            with self.subTest(case="original deleted during its copy keeps the copy"):
+                config, original = prepare(
+                    "migrate-source-swept", claude=markers, legacy={legacy_settings: pristine}
+                )
+                # A sweep of $CFG/backups/ deletes the original right after it is moved into place.
+                fake_mv = config.parent / "fake-bin" / "mv"
+                fake_mv.write_text(
+                    "#!/bin/sh\n"
+                    '/bin/mv "$@" || exit $?\n'
+                    f"rm -f '{config / 'backups' / legacy_settings}'\n",
+                    encoding="utf-8",
+                )
+                fake_mv.chmod(0o755)
+                swept, sentinel = run(config, first_stamp)
+                assert_stopped(swept, sentinel, config, original)
+                self.assertIn(b"was removed during its backup", swept.stderr)
+                self.assertFalse((config / "backups" / legacy_settings).exists())
+                self.assertEqual(
+                    (config / "pilotfish-backups" / legacy_settings).read_bytes(), pristine
+                )
+                rerun, sentinel = run(config, second_stamp)
+                self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [legacy_settings])
+                self.assertEqual(
+                    (config / "pilotfish-backups" / legacy_settings).read_bytes(), pristine
+                )
+
             with self.subTest(case="differing copy in new folder stops"):
                 config, original = prepare(
                     "migrate-differs",

@@ -114,6 +114,11 @@ pilotfish_backup_file() {
     echo "Stop: $BACKUP_LABEL backup publication failed." >&2
     exit 1
   fi
+  if [ ! -e "$BACKUP_SOURCE" ] && [ ! -L "$BACKUP_SOURCE" ]; then
+    echo "Stop: $BACKUP_SOURCE was removed during its backup." >&2
+    echo "The copy that matched it is kept at $BACKUP_FINAL. Run this block again." >&2
+    exit 1
+  fi
   if [ -L "$BACKUP_FINAL" ] || [ ! -f "$BACKUP_FINAL" ] || \
       ! cmp -s "$BACKUP_SOURCE" "$BACKUP_FINAL"; then
     rm -f "$BACKUP_FINAL"
@@ -228,7 +233,7 @@ fi
 mkdir -p "$CFG/agents"
 ```
 
-This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` exists but is a symlink, unreadable, or not a regular file, if an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file, if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, or if a required destination collides, stop and do not change settings, agent files, or `CLAUDE.md`. A source that did not exist requires no backup.
+This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` exists but is a symlink, unreadable, or not a regular file, if an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file, if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, or if a required destination collides, stop and do not change settings, agent files, or `CLAUDE.md`. If a source is removed while it is being backed up, the block keeps the copy that matched it and stops; run the block again. A source that did not exist requires no backup.
 
 > **Note:** If `$CFG/settings.json` did not exist before this install (fresh machine), there is no settings backup — record in your final summary that the pre-install state had **no `model` key**. A future uninstall finds no baseline and asks whether to remove `model` or keep it; this record is the evidence for answering *remove*.
 
