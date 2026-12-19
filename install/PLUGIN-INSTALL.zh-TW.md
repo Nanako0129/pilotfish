@@ -155,9 +155,9 @@ case "$CFG" in
   *) echo "Stop: CLAUDE_CONFIG_DIR must be absolute." >&2; exit 1 ;;
 esac
 STAMP=$(date +%Y%m%d-%H%M%S)
-BACKUP="$CFG/backups/pilotfish-global-$STAMP"
-BACKUP_TEMP="$CFG/backups/.pilotfish-global-$STAMP.tmp"
-mkdir -p "$CFG/backups"
+BACKUP="$CFG/pilotfish-backups/pilotfish-global-$STAMP"
+BACKUP_TEMP="$CFG/pilotfish-backups/.pilotfish-global-$STAMP.tmp"
+mkdir -p "$CFG/pilotfish-backups"
 if [ -e "$BACKUP" ] || [ -L "$BACKUP" ]; then
   echo "Stop: backup destination already exists: $BACKUP" >&2
   exit 1
@@ -188,7 +188,7 @@ BACKED_UP_AGENTS=0
 if [ -e "$CFG/CLAUDE.md" ] || [ -L "$CFG/CLAUDE.md" ]; then
   if [ -L "$CFG/CLAUDE.md" ] || [ ! -f "$CFG/CLAUDE.md" ]; then
     pilotfish_backup_fail "CLAUDE.md must be a regular file."
-  elif ! cp -p "$CFG/CLAUDE.md" "$BACKUP_TEMP/CLAUDE.md"; then
+  elif ! cp "$CFG/CLAUDE.md" "$BACKUP_TEMP/CLAUDE.md"; then
     pilotfish_backup_fail "CLAUDE.md backup copy failed."
   fi
   if [ -L "$BACKUP_TEMP/CLAUDE.md" ] || [ ! -f "$BACKUP_TEMP/CLAUDE.md" ] || \
@@ -201,7 +201,7 @@ fi
 if [ -e "$CFG/settings.json" ] || [ -L "$CFG/settings.json" ]; then
   if [ -L "$CFG/settings.json" ] || [ ! -f "$CFG/settings.json" ]; then
     pilotfish_backup_fail "settings.json must be a regular file."
-  elif ! cp -p "$CFG/settings.json" "$BACKUP_TEMP/settings.json"; then
+  elif ! cp "$CFG/settings.json" "$BACKUP_TEMP/settings.json"; then
     pilotfish_backup_fail "settings.json backup copy failed."
   fi
   if [ -L "$BACKUP_TEMP/settings.json" ] || \
@@ -215,7 +215,7 @@ fi
 if [ -e "$CFG/agents" ] || [ -L "$CFG/agents" ]; then
   if [ -L "$CFG/agents" ] || [ ! -d "$CFG/agents" ]; then
     pilotfish_backup_fail "agents must be a directory."
-  elif ! cp -Rp "$CFG/agents" "$BACKUP_TEMP/agents"; then
+  elif ! cp -R "$CFG/agents" "$BACKUP_TEMP/agents"; then
     pilotfish_backup_fail "agents backup copy failed."
   fi
   if [ -L "$BACKUP_TEMP/agents" ] || [ ! -d "$BACKUP_TEMP/agents" ] || \
@@ -345,7 +345,7 @@ claude plugin uninstall --scope user pilotfish@pilotfish
 claude plugin marketplace remove --scope user pilotfish
 ```
 
-重啟 Claude Code。若要恢復 legacy global installation，只能依照 legacy runbook 還原遷移時建立且已審閱的 backup；絕對不要同時使用兩種安裝方式。
+重啟 Claude Code。若要恢復 legacy global installation，只能依照 legacy runbook 還原遷移時建立且已審閱的 backup；絕對不要同時使用兩種安裝方式。該 backup 位於 `$CFG/pilotfish-backups/pilotfish-global-<stamp>/`；在 backup 移到該處之前進行的遷移，則把它留在 `$CFG/backups/pilotfish-global-<stamp>/`（若仍存在）。
 
 從第二個支援 Plugin 的 release 開始，請選擇先前版本 `A.B.C`，其 root `vA.B.C` 與 Plugin `pilotfish--vA.B.C` tags 必須指向同一個已審閱的 pilotfish version。接著從該 immutable root tag 重新安裝：
 

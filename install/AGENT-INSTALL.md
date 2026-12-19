@@ -14,6 +14,8 @@ pilotfish is a global multi-model orchestration layer for Claude Code. It touche
 | `$CFG/agents/` | Install eight role agent files: `scout.md`, `Explore.md`, `plan-verifier.md`, `security-reviewer.md`, `mech-executor.md`, `executor.md`, `verifier.md`, `security-executor.md` |
 | `$CFG/CLAUDE.md` | Insert one `## Orchestration` section between `<!-- pilotfish:begin -->` and `<!-- pilotfish:end -->` markers |
 
+Before changing any of them, it writes backups to `$CFG/pilotfish-backups/` ([Step 3.1](#31-backup-and-directories)).
+
 Source of truth for the files: the [templates/](../templates/) directory of this repository. If you are running inside a local clone, use those files directly; otherwise fetch each from `https://raw.githubusercontent.com/Nanako0129/pilotfish/main/templates/...`.
 
 > ⚠️ **Commit pinning:** If the user's install prompt referenced this runbook at a specific commit SHA instead of `main`, fetch **every template from that same SHA** — never fall back to `main`. The point of pinning is that what the user reviewed is exactly what gets installed.
@@ -70,12 +72,16 @@ State the resolved `$CFG` from Step 0 above the table, then show the user a tabl
 
 ### 3.1 Backup and directories
 
+Backups go to `$CFG/pilotfish-backups/`, never to `$CFG/backups/`. Claude Code manages `$CFG/backups/` itself and has been observed deleting older files there by modification time ([#118](https://github.com/Nanako0129/pilotfish/issues/118)). Installs made before this change wrote their backups to `$CFG/backups/`; the block below copies any that are still there into `$CFG/pilotfish-backups/` and leaves the originals in place. Copies are made without `cp -p`, so a backup's modification time is when it was made, not when its source was last edited.
+
 ```bash
 set -eu
 
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"   # Step 0
 STAMP=$(date +%Y%m%d-%H%M%S)
-mkdir -p "$CFG/backups"
+BACKUPS="$CFG/pilotfish-backups"
+LEGACY_BACKUPS="$CFG/backups"   # written by older installs; read only, never created
+mkdir -p "$BACKUPS"
 
 pilotfish_backup_file() {
   BACKUP_SOURCE=$1
@@ -92,7 +98,7 @@ pilotfish_backup_file() {
     echo "Stop: backup temporary path already exists: $BACKUP_TEMP" >&2
     exit 1
   fi
-  if ! cp -p "$BACKUP_SOURCE" "$BACKUP_TEMP"; then
+  if ! cp "$BACKUP_SOURCE" "$BACKUP_TEMP"; then
     rm -f "$BACKUP_TEMP"
     echo "Stop: $BACKUP_LABEL backup copy failed." >&2
     exit 1
@@ -116,38 +122,117 @@ pilotfish_backup_file() {
   fi
 }
 
-# settings backup: FIRST install only — the pristine pre-pilotfish state must be preserved
-SETTINGS_BACKUP_EXISTS=0
-for EXISTING_BACKUP in "$CFG"/backups/settings.json.pilotfish-*; do
-  if [ -e "$EXISTING_BACKUP" ] || [ -L "$EXISTING_BACKUP" ]; then
-    if [ -L "$EXISTING_BACKUP" ] || [ ! -f "$EXISTING_BACKUP" ] || \
-        [ ! -r "$EXISTING_BACKUP" ]; then
-      echo "Stop: retained settings backup must be a readable regular file: $EXISTING_BACKUP" >&2
-      exit 1
+pilotfish_retained_file() {
+  if [ -L "$1" ] || [ ! -f "$1" ] || [ ! -r "$1" ]; then
+    echo "Stop: retained $2 backup must be a readable regular file: $1" >&2
+    exit 1
+  fi
+}
+
+pilotfish_retained_label() {
+  case "${1##*/}" in
+    settings.json.*) echo settings ;;
+    *) echo CLAUDE.md ;;
+  esac
+}
+
+# CLAUDE.md, if present, must be a readable regular file. Check it before any backup is
+# written: otherwise pilotfish looks not installed and the settings backup below would be
+# named as a pre-install baseline while holding pilotfish's own values.
+if { [ -e "$CFG/CLAUDE.md" ] || [ -L "$CFG/CLAUDE.md" ]; } && \
+    { [ -L "$CFG/CLAUDE.md" ] || [ ! -f "$CFG/CLAUDE.md" ] || [ ! -r "$CFG/CLAUDE.md" ]; }; then
+  echo "Stop: CLAUDE.md must be a readable regular file." >&2
+  exit 1
+fi
+
+# Backups already in $CFG/pilotfish-backups/: check them all before anything is copied.
+for RETAINED_BACKUP in "$BACKUPS"/settings.json.pilotfish-* \
+    "$BACKUPS"/CLAUDE.md.pilotfish-*; do
+  if [ -e "$RETAINED_BACKUP" ] || [ -L "$RETAINED_BACKUP" ]; then
+    pilotfish_retained_file "$RETAINED_BACKUP" \
+      "$(pilotfish_retained_label "$RETAINED_BACKUP")"
+  fi
+done
+
+# Backups left in $CFG/backups/ by older installs: check them all first, then copy.
+for LEGACY_BACKUP in "$LEGACY_BACKUPS"/settings.json.pilotfish-* \
+    "$LEGACY_BACKUPS"/CLAUDE.md.pilotfish-*; do
+  if [ -e "$LEGACY_BACKUP" ] || [ -L "$LEGACY_BACKUP" ]; then
+    LEGACY_LABEL=$(pilotfish_retained_label "$LEGACY_BACKUP")
+    pilotfish_retained_file "$LEGACY_BACKUP" "$LEGACY_LABEL"
+    MIGRATED_BACKUP="$BACKUPS/${LEGACY_BACKUP##*/}"
+    if [ -e "$MIGRATED_BACKUP" ] || [ -L "$MIGRATED_BACKUP" ]; then
+      pilotfish_retained_file "$MIGRATED_BACKUP" "$LEGACY_LABEL"
+      if ! cmp -s "$LEGACY_BACKUP" "$MIGRATED_BACKUP"; then
+        echo "Stop: $MIGRATED_BACKUP differs from $LEGACY_BACKUP." >&2
+        exit 1
+      fi
     fi
-    SETTINGS_BACKUP_EXISTS=1
+  fi
+done
+for LEGACY_BACKUP in "$LEGACY_BACKUPS"/settings.json.pilotfish-* \
+    "$LEGACY_BACKUPS"/CLAUDE.md.pilotfish-*; do
+  if [ -e "$LEGACY_BACKUP" ] || [ -L "$LEGACY_BACKUP" ]; then
+    LEGACY_NAME=${LEGACY_BACKUP##*/}
+    MIGRATED_BACKUP="$BACKUPS/$LEGACY_NAME"
+    if [ ! -e "$MIGRATED_BACKUP" ] && [ ! -L "$MIGRATED_BACKUP" ]; then
+      pilotfish_backup_file "$LEGACY_BACKUP" "$MIGRATED_BACKUP" \
+        "$BACKUPS/.pilotfish-migrate-$LEGACY_NAME.tmp" "retained $LEGACY_NAME"
+    fi
+  fi
+done
+
+# Is pilotfish already installed? Then settings.json already holds pilotfish's values.
+PILOTFISH_INSTALLED=0
+if [ -f "$CFG/CLAUDE.md" ] && [ ! -L "$CFG/CLAUDE.md" ] && \
+    grep -q 'pilotfish:begin' "$CFG/CLAUDE.md"; then
+  PILOTFISH_INSTALLED=1
+fi
+
+# settings backup: once only. Made on a fresh install it is the pre-install baseline;
+# made on an upgrade it is labelled -upgrade- and is never a baseline.
+# A fresh install counts only baselines, so an -upgrade- backup left by an
+# earlier install does not stop it from saving one.
+SETTINGS_BACKUP_EXISTS=0
+for EXISTING_BACKUP in "$BACKUPS"/settings.json.pilotfish-*; do
+  if [ -e "$EXISTING_BACKUP" ] || [ -L "$EXISTING_BACKUP" ]; then
+    pilotfish_retained_file "$EXISTING_BACKUP" settings
+    case "${EXISTING_BACKUP##*/}" in
+      settings.json.pilotfish-upgrade-*)
+        if [ "$PILOTFISH_INSTALLED" -eq 1 ]; then
+          SETTINGS_BACKUP_EXISTS=1
+        fi
+        ;;
+      *) SETTINGS_BACKUP_EXISTS=1 ;;
+    esac
   fi
 done
 if [ "$SETTINGS_BACKUP_EXISTS" -eq 0 ] && \
     { [ -e "$CFG/settings.json" ] || [ -L "$CFG/settings.json" ]; }; then
-  SETTINGS_BACKUP="$CFG/backups/settings.json.pilotfish-$STAMP"
-  SETTINGS_BACKUP_TEMP="$CFG/backups/.pilotfish-settings-$STAMP.tmp"
+  if [ "$PILOTFISH_INSTALLED" -eq 1 ]; then
+    SETTINGS_BACKUP="$BACKUPS/settings.json.pilotfish-upgrade-$STAMP"
+  else
+    SETTINGS_BACKUP="$BACKUPS/settings.json.pilotfish-$STAMP"
+  fi
+  SETTINGS_BACKUP_TEMP="$BACKUPS/.pilotfish-settings-$STAMP.tmp"
   pilotfish_backup_file \
     "$CFG/settings.json" "$SETTINGS_BACKUP" "$SETTINGS_BACKUP_TEMP" settings.json
 fi
 # CLAUDE.md backup: every run
 if [ -e "$CFG/CLAUDE.md" ] || [ -L "$CFG/CLAUDE.md" ]; then
-  CLAUDE_BACKUP="$CFG/backups/CLAUDE.md.pilotfish-$STAMP"
-  CLAUDE_BACKUP_TEMP="$CFG/backups/.pilotfish-CLAUDE-$STAMP.tmp"
+  CLAUDE_BACKUP="$BACKUPS/CLAUDE.md.pilotfish-$STAMP"
+  CLAUDE_BACKUP_TEMP="$BACKUPS/.pilotfish-CLAUDE-$STAMP.tmp"
   pilotfish_backup_file \
     "$CFG/CLAUDE.md" "$CLAUDE_BACKUP" "$CLAUDE_BACKUP_TEMP" CLAUDE.md
 fi
 mkdir -p "$CFG/agents"
 ```
 
-This block must exit `0` before Steps 3.2–3.4 may begin. If an existing source cannot be copied and read-back verified, or if a required destination collides, stop and do not change settings, agent files, or `CLAUDE.md`. A source that did not exist requires no backup.
+This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` exists but is a symlink, unreadable, or not a regular file, if an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file, if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, or if a required destination collides, stop and do not change settings, agent files, or `CLAUDE.md`. A source that did not exist requires no backup.
 
-> **Note:** If `$CFG/settings.json` did not exist before this install (fresh machine), there is no settings backup — record in your final summary that the pre-install state had **no `model` key**, so a future uninstall knows to *remove* the key rather than restore a value.
+> **Note:** If `$CFG/settings.json` did not exist before this install (fresh machine), there is no settings backup — record in your final summary that the pre-install state had **no `model` key**. A future uninstall finds no baseline and asks whether to remove `model` or keep it; this record is the evidence for answering *remove*.
+
+> **Note:** A settings backup named `settings.json.pilotfish-upgrade-<stamp>` was made when pilotfish was already installed and no earlier settings backup could be found. It holds pilotfish's values, not the pre-install state. Say so in your final summary.
 
 ### 3.2 settings.json — merge, key by key
 
@@ -199,7 +284,7 @@ Do not modify anything outside the markers.
 4. The markers appear exactly once in `$CFG/CLAUDE.md`: `grep -c "pilotfish:begin" "$CFG/CLAUDE.md"` prints `1`.
 5. Read the installed policy block and verify that it says existing named roles are invoked without `model`, while only truly ad-hoc agents with no named role definition receive an explicit invocation model.
 6. Tell the user to **restart their Claude Code session**: Claude Code watches `$CFG/agents/`, but its watcher covers only directories that already existed when the session started, so a first install that creates that directory needs a restart to load the roles; the `model` setting applies on restart in either case. After restart, `/model` should show whichever value Step 3.2 left in `settings.json` — `"opus"` where it was absent or the user approved the switch, otherwise their preserved choice — and asking Claude "which subagent types are available?" should list the eight roles (scout, Explore, plan-verifier, security-reviewer, mech-executor, executor, verifier, security-executor). On Claude Code before 2.1.198 you can also run `/agents` to see them; that wizard was removed in 2.1.198.
-7. Summarize what changed, what was skipped, and where the backups are.
+7. Summarize what changed, what was skipped, and where the backups are (`$CFG/pilotfish-backups/`), including whether a settings backup is a pre-install baseline or an `-upgrade-` one.
 
 ## Uninstall
 
@@ -207,4 +292,4 @@ On request, reverse the three targets:
 
 1. Delete the eight files from `$CFG/agents/` (only ones whose content matches pilotfish templates — show a diff first if they were customized).
 2. Remove the block from `<!-- pilotfish:begin -->` through `<!-- pilotfish:end -->` (inclusive) in `$CFG/CLAUDE.md`; delete the file only if that leaves it empty and the user confirms.
-3. In `$CFG/settings.json`: restore `model` from the **oldest** `settings.json.pilotfish-*` backup in `$CFG/backups/` — that file is the pre-install state (Step 3.1 only ever backs up settings once, on first install). If no such backup exists, or the backup has no `model` key, **remove** the `model` key instead of leaving the pilotfish value. Remove `fallbackModel` if the user doesn't want it. Leave `availableModels` additions in place unless asked — they are harmless.
+3. In `$CFG/settings.json`: restore `model` from the **oldest** baseline settings backup, `settings.json.pilotfish-<YYYYMMDD-HHMMSS>`, in `$CFG/pilotfish-backups/`. For an install made before backups moved there, also look in `$CFG/backups/`. Never restore from a `settings.json.pilotfish-upgrade-*` backup: it was made from a settings file pilotfish had already changed. Before restoring, show the user the backup's path and its `model` value and get confirmation, because a backup made by an older install during an upgrade can hold pilotfish's own value and cannot be told apart by its name. If the baseline backup has no `model` key, **remove** the `model` key instead of leaving the pilotfish value. If no baseline backup exists, the pre-install value is unknown, not necessarily absent: say so, show the current `model` value, and ask whether to remove `model` or keep it. If the user declines the restore, ask the same question. Remove `fallbackModel` if the user doesn't want it. Leave `availableModels` additions in place unless asked — they are harmless.
