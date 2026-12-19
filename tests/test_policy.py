@@ -5720,31 +5720,45 @@ class PolicyContractTests(unittest.TestCase):
                 )
 
             for folder in ("backups", "pilotfish-backups"):
-                for retained_kind in ("directory", "dangling-symlink"):
-                    with self.subTest(invalid_retained=retained_kind, folder=folder):
-                        seed = {legacy_settings: b"valid retained backup\n"}
-                        config, original = prepare(
-                            f"invalid-{folder}-{retained_kind}",
-                            legacy=seed if folder == "backups" else None,
-                            current=seed if folder == "pilotfish-backups" else None,
-                        )
-                        invalid = config / folder / "settings.json.pilotfish-99999999-999999"
-                        if retained_kind == "directory":
-                            invalid.mkdir()
-                        else:
-                            invalid.symlink_to("missing-retained-backup")
-                        failed, sentinel = run(config, first_stamp)
-                        assert_stopped(failed, sentinel, config, original)
-                        self.assertIn(
-                            b"retained settings backup must be a readable regular file",
-                            failed.stderr,
-                        )
-                        self.assertEqual(
-                            (config / folder / legacy_settings).read_bytes(),
-                            b"valid retained backup\n",
-                        )
-                        if folder == "backups":
-                            self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                for family, label in (("settings.json", "settings"), ("CLAUDE.md", "CLAUDE.md")):
+                    for retained_kind in ("directory", "dangling-symlink"):
+                        with self.subTest(
+                            invalid_retained=retained_kind, folder=folder, family=family
+                        ):
+                            seed = {legacy_settings: b"valid retained backup\n"}
+                            config, original = prepare(
+                                f"invalid-{folder}-{family}-{retained_kind}",
+                                # A legacy file waiting to be copied: nothing may be
+                                # copied before every retained entry is checked.
+                                legacy=(
+                                    seed
+                                    if folder == "backups"
+                                    else {legacy_claude: b"old policy\n"}
+                                ),
+                                current=seed if folder == "pilotfish-backups" else None,
+                            )
+                            invalid = config / folder / f"{family}.pilotfish-99999999-999999"
+                            if retained_kind == "directory":
+                                invalid.mkdir()
+                            else:
+                                invalid.symlink_to("missing-retained-backup")
+                            failed, sentinel = run(config, first_stamp)
+                            assert_stopped(failed, sentinel, config, original)
+                            self.assertIn(
+                                f"retained {label} backup must be a readable regular file".encode(),
+                                failed.stderr,
+                            )
+                            self.assertEqual(
+                                (config / folder / legacy_settings).read_bytes(),
+                                b"valid retained backup\n",
+                            )
+                            self.assertEqual(listing(config, f"*{first_stamp}*"), [])
+                            if folder == "backups":
+                                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                            else:
+                                self.assertFalse(
+                                    (config / "pilotfish-backups" / legacy_claude).exists()
+                                )
 
             with self.subTest(case="upgrade without a prior settings backup"):
                 config, original = prepare("upgrade", claude=markers)
@@ -5760,6 +5774,34 @@ class PolicyContractTests(unittest.TestCase):
                 rerun, _ = run(config, second_stamp)
                 self.assertEqual(rerun.returncode, 0, rerun.stderr)
                 self.assertEqual(listing(config, "settings.json.pilotfish-*"), [upgrade_name])
+
+            with self.subTest(case="fresh install after an upgrade backup saves a baseline"):
+                upgrade_name = f"settings.json.pilotfish-upgrade-{legacy_stamp}"
+                upgrade_content = b'{"model":"opus"}\n'
+                config, original = prepare(
+                    "reinstall-after-upgrade", current={upgrade_name: upgrade_content}
+                )
+                reinstalled, sentinel = run(config, first_stamp)
+                self.assertEqual(reinstalled.returncode, 0, reinstalled.stderr)
+                self.assertTrue(sentinel.exists())
+                baseline_name = f"settings.json.pilotfish-{first_stamp}"
+                self.assertEqual(
+                    listing(config, "settings.json.pilotfish-*"),
+                    [baseline_name, upgrade_name],
+                )
+                self.assertEqual(
+                    (config / "pilotfish-backups" / baseline_name).read_bytes(),
+                    original["settings.json"],
+                )
+                self.assertEqual(
+                    (config / "pilotfish-backups" / upgrade_name).read_bytes(), upgrade_content
+                )
+                rerun, _ = run(config, second_stamp)
+                self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                self.assertEqual(
+                    listing(config, "settings.json.pilotfish-*"),
+                    [baseline_name, upgrade_name],
+                )
 
             with self.subTest(case="temporary path collision"):
                 config, original = prepare("temp-collision")
@@ -5793,6 +5835,8 @@ class PolicyContractTests(unittest.TestCase):
             uninstall = installer[installer.index("## Uninstall") :]
             self.assertIn("Never restore from a `settings.json.pilotfish-upgrade-*` backup", uninstall)
             self.assertIn("get confirmation", uninstall)
+            self.assertIn("the pre-install value is unknown", uninstall)
+            self.assertNotIn("If no baseline backup exists, or", uninstall)
             self.assertIn("`$CFG/pilotfish-backups/`", uninstall)
 
     def test_fresh_install_defaults_to_opus_with_sonnet_fallback(self) -> None:
