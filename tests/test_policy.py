@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -5483,98 +5484,38 @@ class PolicyContractTests(unittest.TestCase):
 
     def test_legacy_installer_backup_is_verified_and_fail_closed(self) -> None:
         installer_path = ROOT / "install/AGENT-INSTALL.md"
-        blocks = re.findall(
-            r"```bash\n(?P<body>.*?)\n```",
-            installer_path.read_text(encoding="utf-8"),
-            re.DOTALL,
-        )
+        installer = installer_path.read_text(encoding="utf-8")
+        blocks = re.findall(r"```bash\n(?P<body>.*?)\n```", installer, re.DOTALL)
         matches = [block for block in blocks if "SETTINGS_BACKUP_EXISTS=0" in block]
         self.assertEqual(len(matches), 1)
         script = matches[0]
         self.assertNotIn("|| true", script)
         self.assertNotIn("2>/dev/null", script)
 
+        markers = b"<!-- pilotfish:begin -->\npolicy\n<!-- pilotfish:end -->\n"
         first_stamp = "20260823-020304"
         second_stamp = "20260823-020305"
+        legacy_stamp = "00000000-000000"
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
 
-            def execute(
-                name: str,
-                *,
-                stamp: str = first_stamp,
-                sources: bool = True,
-                settings: bool = True,
-                fail_utility: str | None = None,
-                collision: bool = False,
-                invalid_retained: str | None = None,
-                temp_collision: bool = False,
-            ) -> tuple[subprocess.CompletedProcess[bytes], Path, Path, dict[str, bytes], Path]:
-                root = base / name
-                config = root / "config"
-                config.mkdir(parents=True, exist_ok=True)
-                original = {}
-                if sources:
-                    original = {"CLAUDE.md": b"user policy\n"}
-                    if settings:
-                        original["settings.json"] = b'{"model":"custom"}\n'
-                    for relative, content in original.items():
-                        (config / relative).write_bytes(content)
-
-                collision_path = config / "backups" / f"CLAUDE.md.pilotfish-{stamp}"
-                if collision:
-                    collision_path.parent.mkdir(parents=True)
-                    collision_path.write_bytes(b"existing\n")
-
-                if invalid_retained is not None:
-                    backups = config / "backups"
-                    backups.mkdir(parents=True, exist_ok=True)
-                    (backups / "settings.json.pilotfish-00000000-000000").write_bytes(
-                        b"valid retained backup\n"
-                    )
-                    invalid = backups / "settings.json.pilotfish-99999999-999999"
-                    if invalid_retained == "directory":
-                        invalid.mkdir()
-                    elif invalid_retained == "dangling-symlink":
-                        invalid.symlink_to("missing-retained-backup")
-                    else:
-                        raise ValueError(invalid_retained)
-
-                if temp_collision:
-                    temp = config / "backups" / f".pilotfish-settings-{stamp}.tmp"
-                    temp.parent.mkdir(parents=True, exist_ok=True)
-                    temp.symlink_to("missing-temporary-backup")
-
-                fake_bin = root / "fake-bin"
-                fake_bin.mkdir(exist_ok=True)
+            def write_fake_date(fake_bin: Path, stamp: str) -> None:
                 fake_date = fake_bin / "date"
                 fake_date.write_text(
-                    "#!/bin/sh\n"
-                    f"printf '%s\\n' '{stamp}'\n",
-                    encoding="utf-8",
+                    "#!/bin/sh\n" f"printf '%s\\n' '{stamp}'\n", encoding="utf-8"
                 )
                 fake_date.chmod(0o755)
-                if fail_utility is not None:
-                    fake_failure = fake_bin / fail_utility
-                    fake_failure.write_text(
-                        (
-                            "#!/bin/sh\n"
-                            "printf '%s\\n' partial > \"$3\"\n"
-                            "exit 71\n"
-                        )
-                        if fail_utility == "cp"
-                        else "#!/bin/sh\nexit 71\n",
-                        encoding="utf-8",
-                    )
-                    fake_failure.chmod(0o755)
 
+            def run(
+                config: Path, stamp: str
+            ) -> tuple[subprocess.CompletedProcess[bytes], Path]:
+                root = config.parent
+                fake_bin = root / "fake-bin"
+                fake_bin.mkdir(exist_ok=True)
+                write_fake_date(fake_bin, stamp)
                 sentinel = root / "mutation-sentinel"
-                env = {
-                    "CLAUDE_CONFIG_DIR": str(config),
-                    "HOME": str(root / "home"),
-                    "PATH": f"{fake_bin}:/usr/bin:/bin",
-                    "PILOTFISH_MUTATION_SENTINEL": str(sentinel),
-                }
+                if sentinel.exists():
+                    sentinel.unlink()
                 completed = subprocess.run(
                     [
                         "/bin/sh",
@@ -5583,70 +5524,114 @@ class PolicyContractTests(unittest.TestCase):
                         + "\nprintf '%s\\n' mutated > \"$PILOTFISH_MUTATION_SENTINEL\"\n",
                     ],
                     cwd=root,
-                    env=env,
+                    env={
+                        "CLAUDE_CONFIG_DIR": str(config),
+                        "HOME": str(root / "home"),
+                        "PATH": f"{fake_bin}:/usr/bin:/bin",
+                        "PILOTFISH_MUTATION_SENTINEL": str(sentinel),
+                    },
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     check=False,
                 )
-                return completed, config, sentinel, original, fake_date
+                return completed, sentinel
 
-            complete, config, sentinel, original, fake_date = execute("complete")
-            self.assertEqual(complete.returncode, 0, complete.stderr)
-            for relative, content in original.items():
-                self.assertEqual((config / relative).read_bytes(), content)
-                backup = config / "backups" / f"{relative}.pilotfish-{first_stamp}"
-                self.assertEqual(backup.read_bytes(), content)
-            self.assertTrue((config / "agents").is_dir())
-            self.assertEqual(list((config / "backups").glob(".pilotfish-*.tmp")), [])
-            self.assertTrue(sentinel.exists())
+            def prepare(
+                name: str,
+                *,
+                sources: bool = True,
+                settings: bool = True,
+                claude: bytes = b"user policy\n",
+                legacy: dict[str, bytes] | None = None,
+                current: dict[str, bytes] | None = None,
+                fail_utility: str | None = None,
+            ) -> tuple[Path, dict[str, bytes]]:
+                root = base / name
+                config = root / "config"
+                config.mkdir(parents=True)
+                original: dict[str, bytes] = {}
+                if sources:
+                    original["CLAUDE.md"] = claude
+                    if settings:
+                        original["settings.json"] = b'{"model":"custom"}\n'
+                    for relative, content in original.items():
+                        (config / relative).write_bytes(content)
+                for folder, seed in (("backups", legacy), ("pilotfish-backups", current)):
+                    for file_name, content in (seed or {}).items():
+                        (config / folder).mkdir(exist_ok=True)
+                        (config / folder / file_name).write_bytes(content)
+                fake_bin = root / "fake-bin"
+                fake_bin.mkdir()
+                if fail_utility is not None:
+                    fake_failure = fake_bin / fail_utility
+                    injected = root / "fault-injected"
+                    fake_failure.write_text(
+                        (
+                            "#!/bin/sh\n"
+                            "for last; do :; done\n"
+                            "printf '%s\\n' partial > \"$last\"\n"
+                            f"printf '%s\\n' injected > '{injected}'\n"
+                            "exit 71\n"
+                        )
+                        if fail_utility == "cp"
+                        else "#!/bin/sh\nexit 71\n",
+                        encoding="utf-8",
+                    )
+                    fake_failure.chmod(0o755)
+                return config, original
 
-            fake_date.write_text(
-                "#!/bin/sh\n"
-                f"printf '%s\\n' '{second_stamp}'\n",
-                encoding="utf-8",
-            )
-            sentinel.unlink()
-            rerun = subprocess.run(
-                [
-                    "/bin/sh",
-                    "-c",
-                    script
-                    + "\nprintf '%s\\n' mutated > \"$PILOTFISH_MUTATION_SENTINEL\"\n",
-                ],
-                cwd=config.parent,
-                env={
-                    "CLAUDE_CONFIG_DIR": str(config),
-                    "HOME": str(config.parent / "home"),
-                    "PATH": f"{fake_date.parent}:/usr/bin:/bin",
-                    "PILOTFISH_MUTATION_SENTINEL": str(sentinel),
-                },
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
-            self.assertEqual(rerun.returncode, 0, rerun.stderr)
-            self.assertEqual(
-                len(list((config / "backups").glob("settings.json.pilotfish-*"))),
-                1,
-            )
-            self.assertEqual(
-                len(list((config / "backups").glob("CLAUDE.md.pilotfish-*"))),
-                2,
-            )
-            self.assertEqual(
-                (
-                    config
-                    / "backups"
-                    / f"settings.json.pilotfish-{first_stamp}"
-                ).read_bytes(),
-                original["settings.json"],
-            )
-            self.assertEqual(list((config / "backups").glob(".pilotfish-*.tmp")), [])
+            def listing(config: Path, pattern: str) -> list[str]:
+                return sorted(
+                    path.name for path in (config / "pilotfish-backups").glob(pattern)
+                )
 
-            missing, config, sentinel, _, _ = execute("missing", sources=False)
-            self.assertEqual(missing.returncode, 0, missing.stderr)
-            self.assertTrue((config / "agents").is_dir())
-            self.assertTrue(sentinel.exists())
+            def assert_stopped(
+                completed: subprocess.CompletedProcess[bytes],
+                sentinel: Path,
+                config: Path,
+                original: dict[str, bytes],
+            ) -> None:
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertFalse(sentinel.exists())
+                self.assertFalse((config / "agents").exists())
+                self.assertEqual(listing(config, ".pilotfish-*.tmp"), [])
+                for relative, content in original.items():
+                    self.assertEqual((config / relative).read_bytes(), content)
+
+            with self.subTest(case="fresh install, new folder, new mtime"):
+                config, original = prepare("complete")
+                old = 1_000_000_000
+                for relative in original:
+                    os.utime(config / relative, (old, old))
+                started = time.time()
+                complete, sentinel = run(config, first_stamp)
+                self.assertEqual(complete.returncode, 0, complete.stderr)
+                for relative, content in original.items():
+                    self.assertEqual((config / relative).read_bytes(), content)
+                    backup = config / "pilotfish-backups" / f"{relative}.pilotfish-{first_stamp}"
+                    self.assertEqual(backup.read_bytes(), content)
+                    self.assertGreaterEqual(backup.stat().st_mtime, started - 5)
+                self.assertFalse((config / "backups").exists())
+                self.assertTrue((config / "agents").is_dir())
+                self.assertEqual(listing(config, ".pilotfish-*.tmp"), [])
+                self.assertTrue(sentinel.exists())
+
+                rerun, sentinel = run(config, second_stamp)
+                self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                self.assertEqual(
+                    listing(config, "settings.json.pilotfish-*"),
+                    [f"settings.json.pilotfish-{first_stamp}"],
+                )
+                self.assertEqual(len(listing(config, "CLAUDE.md.pilotfish-*")), 2)
+                self.assertEqual(listing(config, ".pilotfish-*.tmp"), [])
+                self.assertTrue(sentinel.exists())
+
+            with self.subTest(case="missing sources"):
+                config, _ = prepare("missing", sources=False)
+                missing, sentinel = run(config, first_stamp)
+                self.assertEqual(missing.returncode, 0, missing.stderr)
+                self.assertTrue((config / "agents").is_dir())
+                self.assertTrue(sentinel.exists())
 
             for utility, source, settings in (
                 ("cp", "settings.json", True),
@@ -5655,75 +5640,160 @@ class PolicyContractTests(unittest.TestCase):
                 ("cmp", "CLAUDE.md", False),
             ):
                 with self.subTest(failure=utility, source=source):
-                    failed, config, sentinel, original, _ = execute(
-                        f"fail-{utility}-{source}",
-                        settings=settings,
-                        fail_utility=utility,
+                    config, original = prepare(
+                        f"fail-{utility}-{source}", settings=settings, fail_utility=utility
                     )
-                    self.assertNotEqual(failed.returncode, 0)
-                    self.assertFalse(sentinel.exists())
-                    self.assertFalse((config / "agents").exists())
-                    backups = config / "backups"
-                    self.assertEqual(
-                        list(backups.glob("settings.json.pilotfish-*")), []
-                    )
-                    self.assertEqual(
-                        list(backups.glob("CLAUDE.md.pilotfish-*")), []
-                    )
-                    self.assertEqual(list(backups.glob(".pilotfish-*.tmp")), [])
-                    for relative, content in original.items():
-                        self.assertEqual((config / relative).read_bytes(), content)
+                    failed, sentinel = run(config, first_stamp)
+                    if utility == "cp":
+                        self.assertTrue((config.parent / "fault-injected").exists())
+                    assert_stopped(failed, sentinel, config, original)
+                    self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                    self.assertEqual(listing(config, "CLAUDE.md.pilotfish-*"), [])
 
-            for retained_kind in ("directory", "dangling-symlink"):
-                with self.subTest(invalid_retained=retained_kind):
-                    failed, config, sentinel, original, _ = execute(
-                        f"invalid-retained-{retained_kind}",
-                        invalid_retained=retained_kind,
-                    )
-                    self.assertNotEqual(failed.returncode, 0)
-                    self.assertIn(
-                        b"retained settings backup must be a readable regular file",
-                        failed.stderr,
-                    )
-                    self.assertFalse(sentinel.exists())
-                    self.assertFalse((config / "agents").exists())
-                    self.assertEqual(
-                        (
-                            config
-                            / "backups"
-                            / "settings.json.pilotfish-00000000-000000"
-                        ).read_bytes(),
-                        b"valid retained backup\n",
-                    )
-                    for relative, content in original.items():
-                        self.assertEqual((config / relative).read_bytes(), content)
+            legacy_settings = f"settings.json.pilotfish-{legacy_stamp}"
+            legacy_claude = f"CLAUDE.md.pilotfish-{legacy_stamp}"
+            pristine = b'{"model":"pristine"}\n'
+            with self.subTest(case="legacy backups are migrated"):
+                config, original = prepare(
+                    "migrate",
+                    claude=markers,
+                    legacy={legacy_settings: pristine, legacy_claude: b"old policy\n"},
+                )
+                migrated, sentinel = run(config, first_stamp)
+                self.assertEqual(migrated.returncode, 0, migrated.stderr)
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [legacy_settings])
+                self.assertEqual(
+                    (config / "pilotfish-backups" / legacy_settings).read_bytes(), pristine
+                )
+                self.assertEqual(
+                    (config / "pilotfish-backups" / legacy_claude).read_bytes(),
+                    b"old policy\n",
+                )
+                self.assertEqual((config / "backups" / legacy_settings).read_bytes(), pristine)
+                self.assertEqual(
+                    (config / "backups" / legacy_claude).read_bytes(), b"old policy\n"
+                )
+                self.assertTrue(sentinel.exists())
 
-            collided, config, sentinel, original, _ = execute(
-                "temp-collision", temp_collision=True
-            )
-            self.assertNotEqual(collided.returncode, 0)
-            self.assertIn(b"backup temporary path already exists", collided.stderr)
-            self.assertFalse(sentinel.exists())
-            self.assertFalse((config / "agents").exists())
-            self.assertEqual(
-                list((config / "backups").glob("settings.json.pilotfish-*")), []
-            )
-            for relative, content in original.items():
-                self.assertEqual((config / relative).read_bytes(), content)
+            with self.subTest(case="migrated state rerun is idempotent"):
+                config, original = prepare(
+                    "migrate-rerun",
+                    claude=markers,
+                    legacy={legacy_settings: pristine, legacy_claude: b"old policy\n"},
+                )
+                first, _ = run(config, first_stamp)
+                self.assertEqual(first.returncode, 0, first.stderr)
+                second, sentinel = run(config, second_stamp)
+                self.assertEqual(second.returncode, 0, second.stderr)
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [legacy_settings])
+                self.assertEqual(
+                    listing(config, "CLAUDE.md.pilotfish-*"),
+                    [
+                        legacy_claude,
+                        f"CLAUDE.md.pilotfish-{first_stamp}",
+                        f"CLAUDE.md.pilotfish-{second_stamp}",
+                    ],
+                )
+                self.assertEqual(
+                    (config / "pilotfish-backups" / legacy_settings).read_bytes(), pristine
+                )
+                self.assertEqual(listing(config, ".pilotfish-*.tmp"), [])
+                self.assertEqual(
+                    sorted(path.name for path in (config / "backups").iterdir()),
+                    [legacy_claude, legacy_settings],
+                )
+                self.assertEqual((config / "backups" / legacy_settings).read_bytes(), pristine)
 
-            collided, config, sentinel, original, _ = execute(
-                "collision", collision=True
-            )
-            self.assertNotEqual(collided.returncode, 0)
-            self.assertIn(b"backup destination already exists", collided.stderr)
-            self.assertFalse(sentinel.exists())
-            self.assertFalse((config / "agents").exists())
-            collision_path = (
-                config / "backups" / f"CLAUDE.md.pilotfish-{first_stamp}"
-            )
-            self.assertEqual(collision_path.read_bytes(), b"existing\n")
-            for relative, content in original.items():
-                self.assertEqual((config / relative).read_bytes(), content)
+            with self.subTest(case="differing copy in new folder stops"):
+                config, original = prepare(
+                    "migrate-differs",
+                    legacy={legacy_settings: pristine},
+                    current={legacy_settings: b'{"model":"other"}\n'},
+                )
+                differs, sentinel = run(config, first_stamp)
+                assert_stopped(differs, sentinel, config, original)
+                self.assertIn(b"differs from", differs.stderr)
+                self.assertEqual(
+                    (config / "pilotfish-backups" / legacy_settings).read_bytes(),
+                    b'{"model":"other"}\n',
+                )
+
+            for folder in ("backups", "pilotfish-backups"):
+                for retained_kind in ("directory", "dangling-symlink"):
+                    with self.subTest(invalid_retained=retained_kind, folder=folder):
+                        seed = {legacy_settings: b"valid retained backup\n"}
+                        config, original = prepare(
+                            f"invalid-{folder}-{retained_kind}",
+                            legacy=seed if folder == "backups" else None,
+                            current=seed if folder == "pilotfish-backups" else None,
+                        )
+                        invalid = config / folder / "settings.json.pilotfish-99999999-999999"
+                        if retained_kind == "directory":
+                            invalid.mkdir()
+                        else:
+                            invalid.symlink_to("missing-retained-backup")
+                        failed, sentinel = run(config, first_stamp)
+                        assert_stopped(failed, sentinel, config, original)
+                        self.assertIn(
+                            b"retained settings backup must be a readable regular file",
+                            failed.stderr,
+                        )
+                        self.assertEqual(
+                            (config / folder / legacy_settings).read_bytes(),
+                            b"valid retained backup\n",
+                        )
+                        if folder == "backups":
+                            self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+
+            with self.subTest(case="upgrade without a prior settings backup"):
+                config, original = prepare("upgrade", claude=markers)
+                upgraded, sentinel = run(config, first_stamp)
+                self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+                self.assertTrue(sentinel.exists())
+                upgrade_name = f"settings.json.pilotfish-upgrade-{first_stamp}"
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [upgrade_name])
+                self.assertEqual(
+                    (config / "pilotfish-backups" / upgrade_name).read_bytes(),
+                    original["settings.json"],
+                )
+                rerun, _ = run(config, second_stamp)
+                self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [upgrade_name])
+
+            with self.subTest(case="temporary path collision"):
+                config, original = prepare("temp-collision")
+                temp = config / "pilotfish-backups" / f".pilotfish-settings-{first_stamp}.tmp"
+                temp.parent.mkdir()
+                temp.symlink_to("missing-temporary-backup")
+                collided, sentinel = run(config, first_stamp)
+                self.assertNotEqual(collided.returncode, 0)
+                self.assertIn(b"backup temporary path already exists", collided.stderr)
+                self.assertFalse(sentinel.exists())
+                self.assertFalse((config / "agents").exists())
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                for relative, content in original.items():
+                    self.assertEqual((config / relative).read_bytes(), content)
+
+            with self.subTest(case="destination collision"):
+                collision_name = f"CLAUDE.md.pilotfish-{first_stamp}"
+                config, original = prepare(
+                    "collision", settings=False, current={collision_name: b"existing\n"}
+                )
+                collided, sentinel = run(config, first_stamp)
+                assert_stopped(collided, sentinel, config, original)
+                self.assertIn(b"backup destination already exists", collided.stderr)
+                self.assertEqual(
+                    (config / "pilotfish-backups" / collision_name).read_bytes(),
+                    b"existing\n",
+                )
+
+        with self.subTest(case="static runbook text"):
+            self.assertNotIn("cp -p", script)
+            uninstall = installer[installer.index("## Uninstall") :]
+            self.assertIn("Never restore from a `settings.json.pilotfish-upgrade-*` backup", uninstall)
+            self.assertIn("get confirmation", uninstall)
+            self.assertIn("`$CFG/pilotfish-backups/`", uninstall)
 
     def test_fresh_install_defaults_to_opus_with_sonnet_fallback(self) -> None:
         settings = json.loads(

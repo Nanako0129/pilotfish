@@ -57,8 +57,11 @@ Never overwrite an existing target that lacks the matching
 or remove it themselves.
 
 Before updating a marked pilotfish-owned target, copy its exact bytes to a new
-timestamped file under `$CFG/backups/pilotfish-activation/history/`, read it
-back, compare it with the current target, and record its path. For a wrapper,
+timestamped file under `$CFG/pilotfish-backups/pilotfish-activation/history/`,
+read it back, compare it with the current target, and record its path. Do not
+write history backups to `$CFG/backups/`: Claude Code manages that folder and
+deletes older files there. History backups made before this change are under
+`$CFG/backups/pilotfish-activation/history/`, if they still exist. For a wrapper,
 also record its executable state. If creating or verifying the history backup
 fails, stop without modifying the target. Never reuse or overwrite an earlier
 backup. History backups support an explicit update rollback; they are never

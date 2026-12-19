@@ -645,13 +645,15 @@ class PluginHookTests(unittest.TestCase):
             matches = [
                 block
                 for block in blocks
-                if 'BACKUP="$CFG/backups/pilotfish-global-$STAMP"' in block
+                if 'BACKUP="$CFG/pilotfish-backups/pilotfish-global-$STAMP"' in block
             ]
             self.assertEqual(len(matches), 1)
             return matches[0]
 
         script = backup_block(INSTALL)
         self.assertEqual(script, backup_block(INSTALL_ZH))
+        self.assertNotIn("cp -p", script)
+        self.assertNotIn("cp -Rp", script)
         self.assertIn('CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', script)
 
         english = INSTALL.read_text(encoding="utf-8")
@@ -688,12 +690,12 @@ class PluginHookTests(unittest.TestCase):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(content)
 
-                collision_marker = config / "backups" / f"pilotfish-global-{stamp}"
+                collision_marker = config / "pilotfish-backups" / f"pilotfish-global-{stamp}"
                 if collision:
                     collision_marker.mkdir(parents=True)
                     (collision_marker / "keep").write_bytes(b"existing\n")
                 if temp_collision:
-                    temp = config / "backups" / f".pilotfish-global-{stamp}.tmp"
+                    temp = config / "pilotfish-backups" / f".pilotfish-global-{stamp}.tmp"
                     temp.parent.mkdir(parents=True, exist_ok=True)
                     temp.symlink_to("missing-temporary-backup")
 
@@ -708,10 +710,13 @@ class PluginHookTests(unittest.TestCase):
                 fake_date.chmod(0o755)
                 if fail_utility is not None:
                     fake_failure = fake_bin / fail_utility
+                    injected = root / "fault-injected"
                     fake_failure.write_text(
                         (
                             "#!/bin/sh\n"
-                            "printf '%s\\n' partial > \"$3\"\n"
+                            "for last; do :; done\n"
+                            "printf '%s\\n' partial > \"$last\"\n"
+                            f"printf '%s\\n' injected > '{injected}'\n"
                             "exit 71\n"
                         )
                         if fail_utility == "cp"
@@ -744,20 +749,21 @@ class PluginHookTests(unittest.TestCase):
 
             complete, config, sentinel, sources = execute("complete")
             self.assertEqual(complete.returncode, 0, complete.stderr)
-            backup = config / "backups" / f"pilotfish-global-{stamp}"
+            backup = config / "pilotfish-backups" / f"pilotfish-global-{stamp}"
             for relative, content in sources.items():
                 self.assertEqual((config / relative).read_bytes(), content)
                 self.assertEqual((backup / relative).read_bytes(), content)
-            self.assertEqual(list((config / "backups").glob(".pilotfish-global-*")), [])
+            self.assertEqual(list((config / "pilotfish-backups").glob(".pilotfish-global-*")), [])
+            self.assertFalse((config / "backups").exists())
             self.assertTrue(sentinel.exists())
 
             missing, config, sentinel, sources = execute("missing-settings", settings=False)
             self.assertEqual(missing.returncode, 0, missing.stderr)
-            backup = config / "backups" / f"pilotfish-global-{stamp}"
+            backup = config / "pilotfish-backups" / f"pilotfish-global-{stamp}"
             self.assertFalse((backup / "settings.json").exists())
             for relative, content in sources.items():
                 self.assertEqual((backup / relative).read_bytes(), content)
-            self.assertEqual(list((config / "backups").glob(".pilotfish-global-*")), [])
+            self.assertEqual(list((config / "pilotfish-backups").glob(".pilotfish-global-*")), [])
             self.assertTrue(sentinel.exists())
 
             for utility, source, without_claude in (
@@ -774,12 +780,14 @@ class PluginHookTests(unittest.TestCase):
                         fail_utility=utility,
                     )
                     self.assertNotEqual(failed.returncode, 0)
+                    if utility == "cp":
+                        self.assertTrue((config.parent / "fault-injected").exists())
                     self.assertFalse(sentinel.exists())
                     self.assertEqual(
-                        list((config / "backups").glob("pilotfish-global-*")), []
+                        list((config / "pilotfish-backups").glob("pilotfish-global-*")), []
                     )
                     self.assertEqual(
-                        list((config / "backups").glob(".pilotfish-global-*")), []
+                        list((config / "pilotfish-backups").glob(".pilotfish-global-*")), []
                     )
                     for relative, content in sources.items():
                         self.assertEqual((config / relative).read_bytes(), content)
@@ -788,7 +796,7 @@ class PluginHookTests(unittest.TestCase):
             self.assertNotEqual(collided.returncode, 0)
             self.assertIn(b"backup destination already exists", collided.stderr)
             self.assertFalse(sentinel.exists())
-            collision_backup = config / "backups" / f"pilotfish-global-{stamp}"
+            collision_backup = config / "pilotfish-backups" / f"pilotfish-global-{stamp}"
             self.assertEqual((collision_backup / "keep").read_bytes(), b"existing\n")
             for relative, content in sources.items():
                 self.assertEqual((config / relative).read_bytes(), content)
@@ -800,11 +808,40 @@ class PluginHookTests(unittest.TestCase):
             self.assertIn(b"backup temporary path already exists", collided.stderr)
             self.assertFalse(sentinel.exists())
             self.assertEqual(
-                list((config / "backups").glob("pilotfish-global-*")), []
+                list((config / "pilotfish-backups").glob("pilotfish-global-*")), []
             )
             for relative, content in sources.items():
                 self.assertEqual((config / relative).read_bytes(), content)
 
+
+    def test_runbooks_keep_backups_out_of_claude_code_backups_folder(self) -> None:
+        activation = (ROOT / "install" / "ACTIVATION-INSTALL.md").read_text(encoding="utf-8")
+        self.assertIn("`$CFG/pilotfish-backups/pilotfish-activation/history/`", activation)
+        # `$CFG/backups` may appear only where a runbook names it as the old location.
+        allowed = {
+            "PLUGIN-INSTALL.md": (),
+            "PLUGIN-INSTALL.zh-TW.md": (),
+            "ACTIVATION-INSTALL.md": (
+                "write history backups to `$CFG/backups/`: Claude Code manages that",
+                "`$CFG/backups/pilotfish-activation/history/`, if they still exist.",
+            ),
+            "AGENT-INSTALL.md": (
+                "Backups go to `$CFG/pilotfish-backups/`, never to `$CFG/backups/`.",
+                'LEGACY_BACKUPS="$CFG/backups"   # written by older installs',
+                "# Backups left in $CFG/backups/ by older installs",
+                "differs from its original in `$CFG/backups/`",
+                "For an install made before backups moved there, also look in `$CFG/backups/`.",
+            ),
+        }
+        for name, phrases in allowed.items():
+            with self.subTest(runbook=name):
+                text = (ROOT / "install" / name).read_text(encoding="utf-8")
+                for line in text.splitlines():
+                    if "$CFG/backups" in line:
+                        self.assertTrue(
+                            any(phrase in line for phrase in phrases),
+                            f"{name}: unexpected $CFG/backups reference: {line}",
+                        )
 
 if __name__ == "__main__":
     unittest.main()
