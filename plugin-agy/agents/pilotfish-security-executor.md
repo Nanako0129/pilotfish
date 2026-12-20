@@ -3,7 +3,6 @@ name: pilotfish-security-executor
 description: Security-sensitive implementation after approval - authentication and authorization, secrets handling, crypto usage, input validation, hardening, dependency remediation. Give it only an approved, stable execution contract; analysis before approval belongs to pilotfish-security-reviewer.
 subagent: true
 mainAgent: false
-model: inherit
 tools: [read_file, edit_file, write_file, run_command]
 ---
 

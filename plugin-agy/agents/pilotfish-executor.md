@@ -3,7 +3,6 @@ name: pilotfish-executor
 description: Implementation that needs judgment - feature work, bug fixes with a known root cause, refactors with local design decisions, integration work. Give it the goal, constraints and done criteria; it makes reasonable local design decisions itself.
 subagent: true
 mainAgent: false
-model: flash
 tools: [read_file, edit_file, write_file, run_command]
 ---
 
