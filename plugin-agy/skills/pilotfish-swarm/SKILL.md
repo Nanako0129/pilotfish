@@ -56,7 +56,8 @@ Choose the target `model` ID using these rules, in order:
    `plan-verifier`/`verifier`/`security-executor`, `High`+ for
    `security-reviewer`): if the user names a below-floor model or effort, raise
    it or ask before dispatching rather than silently running below floor, and
-   note any explicit user override alongside the verdict.
+   note any explicit user override alongside the verdict (a below-floor run
+   never satisfies a mandatory review gate).
 2. **Escalation (after two failures on a role, or a harder task)**: Pick a
    higher-capability model tier or higher effort level than the previous
    attempt (and higher than the current main model when escalating past it)
@@ -156,11 +157,19 @@ Write every brief in this order, with the task last:
    worker(s), and end your turn. The worker's `@coordinator` post wakes you
    automatically.
 2. **Collect and judge**: Call `read_board{since:<last_seen>}` when woken.
-   Before counting a review or security worker's verdict toward a policy gate,
-   confirm its dispatched `model` met the role's single-frontier and effort
-   floor (swarm workers do not load `model-floor.sh`); if it ran below floor
-   without an explicit user override, `kill` it and run a fresh worker at or
-   above the floor, and always state any below-floor run with the verdict.
+   Before counting a review or security worker's output toward a policy gate,
+   confirm the model it actually ran on — including after any
+   `swarm{action:"model"}` switch — met the role's single-frontier and effort
+   floor (swarm workers do not load `model-floor.sh`). A below-floor run never
+   satisfies a mandatory gate (even when disclosed; always report the
+   below-floor model with the output):
+   - For read-only review/verification roles (`pilotfish-plan-verifier`,
+     `pilotfish-verifier`, `pilotfish-security-reviewer`): `kill` the worker
+     and run a fresh pass at or above the floor.
+   - For a writing `pilotfish-security-executor`: inspect or preserve any
+     unmerged changes in a `branch` workspace before calling `kill` (which
+     permanently deletes isolated workspaces), do not treat those changes as
+     verified, and re-run or verify at or above the floor.
    Treat every finding or verdict as evidence, not authority, and disposition
    it under `AGENTS.md`.
 3. **Mid-flight model upgrade or quota fallback**:
@@ -168,7 +177,10 @@ Write every brief in this order, with the task last:
      (quota exhaustion or mid-task escalation): confirm `swarm{action:"status"}`
      shows `waiting`, switch its model with
      `swarm{action:"model", name:"<worker>", model:"<new-model>"}`, and send a
-     directed `@<worker>` post if it needs follow-up instructions.
+     directed `@<worker>` post if it needs follow-up instructions. For
+     `pilotfish-security-executor`, `<new-model>` must still meet its
+     single-frontier `Medium`+ floor (never switch it to a fast tier,
+     `orchestrator`, or `(Low)`).
    - For fresh-context review or verification (`pilotfish-plan-verifier`,
      `pilotfish-verifier`, `pilotfish-security-reviewer`): never reuse a warm
      worker for a new independent pass. `kill` the finished worker and `add` a
