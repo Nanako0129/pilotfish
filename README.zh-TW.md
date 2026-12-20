@@ -140,8 +140,8 @@ stable reliability、跨版本相容性或 runtime namespace collision proof。
 ### Antigravity CLI（preview）
 
 給 `agy` 用的移植版放在 [`plugin-agy`](./plugin-agy/README.md)，角色 prompt 依
-Gemini 的特性改寫。只在 macOS 的 agy 1.5.15 上觀察過，版本與 Claude Code Plugin
-分開計算，也沒有上架 marketplace。從 checkout 安裝：
+Gemini 的特性改寫。只在 macOS 的 agy 1.5.15、1.5.27 與 1.6.1 上觀察過，版本與
+Claude Code Plugin 分開計算，也沒有上架 marketplace。從 checkout 安裝：
 
 ```bash
 agy plugin install "$PWD/plugin-agy"

@@ -1,20 +1,31 @@
 ---
 name: pilotfish-swarm
 description: >-
-  Run one or more pilotfish roles on explicitly chosen, escalated, or
-  cross-model workers through agy's native swarm tool. Use when the user
-  invokes /pilotfish-swarm or asks to pin, upgrade, or cross-model a role;
-  when a role has failed twice and needs a stronger model than invoke_subagent
-  tiers allow; or when the main conversation runs on a weak tier (Hydrogen or
-  Flash) and needs an independent frontier review or security role.
+  Run one or more pilotfish roles through agy's native swarm tool when
+  invoke_subagent's live Model options cannot satisfy the delegation. Use when
+  the user invokes /pilotfish-swarm or asks for a cross-family / partner model
+  not listed in invoke_subagent's Model options; when a role needs live quota
+  inspection or mid-flight model switching on a waiting worker; or on older agy
+  versions where invoke_subagent only accepts fixed tiers.
 ---
 
 # pilotfish Swarm Track (Model-Flexible Role Delegation)
 
 Reading this skill explicitly authorizes you to call the `swarm` tool to run
-pilotfish roles. Use this track only when a role needs model routing beyond
-`invoke_subagent`'s fixed tiers (`inherit`, `flash_lite`, `flash`, `pro`).
-Routine delegation with no model-routing need stays on `invoke_subagent`.
+pilotfish roles. Use this track only when `invoke_subagent`'s live `Model`
+options cannot satisfy the delegation:
+
+- cross-family or partner models not listed in `invoke_subagent`'s `Model`
+  options (for example, cross-model review),
+- live quota inspection (`swarm{action:"models", all:true}`) or warm-worker
+  mid-flight switching (`swarm{action:"model"}`), or
+- older agy versions where `invoke_subagent` accepts only fixed tiers
+  (`inherit`, `flash_lite`, `flash`, `pro`).
+
+Routine delegation, per-call effort selection, same-family escalation, and
+launching a single frontier review role from a weak main model stay on
+`invoke_subagent`, which preserves harness-enforced `tools:` allowlists,
+`commandExecutionPolicy: sandbox`, leaf boundaries, and private briefs.
 
 Every pilotfish policy gate still applies: interaction shape, Plan and approval
 gates, dispatch brakes, security-first ordering, verification priority rules,
