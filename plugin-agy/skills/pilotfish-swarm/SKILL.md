@@ -68,9 +68,9 @@ Choose the target `model` ID using these rules, in order:
    or above the role's effort floor (`Medium`+ for `pilotfish-plan-verifier`,
    `pilotfish-verifier`, and `pilotfish-security-executor`; `High`+ for
    `pilotfish-security-reviewer`). Never pick fast tiers, `(Low)` effort, or
-   composite `orchestrator` entries for review and security roles unless the
-   user explicitly overrides the floor, so the reviewing model stays
-   unambiguous.
+   composite `orchestrator` entries for review and security roles, so the
+   reviewing model stays unambiguous (explicit user overrides are handled by
+   rule 1 and still never satisfy a mandatory gate).
 4. **State the model explicitly**: Record and report the exact `model` ID (and
    display name) used for each worker and why it was chosen. Include the exact
    model ID with every review or verification verdict reported to the user.
@@ -166,10 +166,13 @@ Write every brief in this order, with the task last:
    - For read-only review/verification roles (`pilotfish-plan-verifier`,
      `pilotfish-verifier`, `pilotfish-security-reviewer`): `kill` the worker
      and run a fresh pass at or above the floor.
-   - For a writing `pilotfish-security-executor`: inspect or preserve any
-     unmerged changes in a `branch` workspace before calling `kill` (which
-     permanently deletes isolated workspaces), do not treat those changes as
-     verified, and re-run or verify at or above the floor.
+   - For a writing `pilotfish-security-executor`: if it ran in a `branch`
+     workspace, save any unmerged changes to a durable location (for example as
+     a patch or copy outside the worker workspace) before calling `kill` (which
+     permanently deletes isolated workspaces); inspection alone does not
+     preserve them. In either workspace (`branch` or `inherit`), do not treat
+     below-floor changes as verified until re-run or verified at or above the
+     floor.
    Treat every finding or verdict as evidence, not authority, and disposition
    it under `AGENTS.md`.
 3. **Mid-flight model upgrade or quota fallback**:
