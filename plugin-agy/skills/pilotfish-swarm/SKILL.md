@@ -12,9 +12,11 @@ description: >-
 # pilotfish Swarm Track (Model-Flexible Role Delegation)
 
 Reading this skill explicitly authorizes you to call the `swarm` tool to run
-pilotfish roles. Use this track only when `invoke_subagent`'s live `Model`
-options cannot satisfy the delegation:
+pilotfish roles. Use this track only when the user explicitly invokes
+`/pilotfish-swarm` or when `invoke_subagent`'s live `Model` options cannot
+satisfy the delegation:
 
+- explicit `/pilotfish-swarm` invocation by the user,
 - cross-family or partner models not listed in `invoke_subagent`'s `Model`
   options (for example, cross-model review),
 - live quota inspection (`swarm{action:"models", all:true}`) or warm-worker
@@ -22,10 +24,13 @@ options cannot satisfy the delegation:
 - older agy versions where `invoke_subagent` accepts only fixed tiers
   (`inherit`, `flash_lite`, `flash`, `pro`).
 
-Routine delegation, per-call effort selection, same-family escalation, and
-launching a single frontier review role from a weak main model stay on
-`invoke_subagent`, which preserves harness-enforced `tools:` allowlists,
-`commandExecutionPolicy: sandbox`, leaf boundaries, and private briefs.
+When `invoke_subagent` exposes concrete `Model` options, routine delegation,
+per-call effort selection, same-family escalation, and launching a single
+frontier review role from a weak main model stay on `invoke_subagent`, which
+preserves harness-enforced `tools:` allowlists, `commandExecutionPolicy:
+sandbox`, leaf boundaries, and private briefs (on older fixed-tier agy
+versions, route effort selection and frontier upgrades from a weak main model
+through this skill).
 
 Every pilotfish policy gate still applies: interaction shape, Plan and approval
 gates, dispatch brakes, security-first ordering, verification priority rules,
@@ -43,16 +48,28 @@ Choose the target `model` ID using these rules, in order:
 1. **Explicit user choice**: If the user named a model, family, or effort
    level, match it against `models` / `display_names`. If it is missing or has
    `0%` `quota_remaining` (with no credits note), report the unavailability and
-   ask the user rather than silently downgrading.
+   ask the user rather than silently downgrading. For review and security roles
+   (`pilotfish-plan-verifier`, `pilotfish-verifier`,
+   `pilotfish-security-executor`, `pilotfish-security-reviewer`), the `AGENTS.md`
+   single-frontier model and effort floors still apply (never fast tiers,
+   composite `orchestrator`, or `(Low)` effort; `Medium`+ for
+   `plan-verifier`/`verifier`/`security-executor`, `High`+ for
+   `security-reviewer`): if the user names a below-floor model or effort, raise
+   it or ask before dispatching rather than silently running below floor, and
+   note any explicit user override alongside the verdict.
 2. **Escalation (after two failures on a role, or a harder task)**: Pick a
    higher-capability model tier or higher effort level than the previous
    attempt (and higher than the current main model when escalating past it)
    from the live list with remaining quota.
 3. **Frontier review or security (weak main model or cross-model request)**:
    Pick a top-tier frontier single model from the live list with remaining
-   quota, or a different model family when cross-model review is requested.
-   Avoid composite `orchestrator` entries for review and verification roles
-   unless the user asked for one, so the reviewing model stays unambiguous.
+   quota (or a different model family when cross-model review is requested) at
+   or above the role's effort floor (`Medium`+ for `pilotfish-plan-verifier`,
+   `pilotfish-verifier`, and `pilotfish-security-executor`; `High`+ for
+   `pilotfish-security-reviewer`). Never pick fast tiers, `(Low)` effort, or
+   composite `orchestrator` entries for review and security roles unless the
+   user explicitly overrides the floor, so the reviewing model stays
+   unambiguous.
 4. **State the model explicitly**: Record and report the exact `model` ID (and
    display name) used for each worker and why it was chosen. Include the exact
    model ID with every review or verification verdict reported to the user.
@@ -100,13 +117,20 @@ Write every brief in this order, with the task last:
 
 1. **Context**: Exact paths to read, established facts, and rationale.
 2. **Role & Constraints**: Verbatim `# Role` and `# Constraints` from the
-   matching role file below, plus three swarm-specific rules:
+   matching role file below, plus the swarm-specific rules:
    - *"You are a leaf worker: do not call `swarm` to add helpers or delegate."*
    - *"Run commands in the foreground and wait for them; never detach a process
      of any duration (hand back any command exceeding 10 minutes with its cwd,
      env, and inputs)."*
    - *"Report only to `@coordinator` using `@coordinator [done] ...` or
      `@coordinator [blocked] ...`."*
+   - For review and security roles (`pilotfish-plan-verifier`,
+     `pilotfish-verifier`, `pilotfish-security-executor`,
+     `pilotfish-security-reviewer`), also state the role's model/effort floor
+     (`Medium`+ for `plan-verifier`/`verifier`/`security-executor`, `High`+ for
+     `security-reviewer`) and add: *"Swarm workers do not load `model-floor.sh`;
+     if you notice your run is below this floor, state so at the top of your
+     reply."*
 3. **Done criteria**: Observable checks plus the verbatim `# Output` section
    from the role file.
 4. **Task**: One or two direct sentences.
@@ -132,6 +156,11 @@ Write every brief in this order, with the task last:
    worker(s), and end your turn. The worker's `@coordinator` post wakes you
    automatically.
 2. **Collect and judge**: Call `read_board{since:<last_seen>}` when woken.
+   Before counting a review or security worker's verdict toward a policy gate,
+   confirm its dispatched `model` met the role's single-frontier and effort
+   floor (swarm workers do not load `model-floor.sh`); if it ran below floor
+   without an explicit user override, `kill` it and run a fresh worker at or
+   above the floor, and always state any below-floor run with the verdict.
    Treat every finding or verdict as evidence, not authority, and disposition
    it under `AGENTS.md`.
 3. **Mid-flight model upgrade or quota fallback**:
