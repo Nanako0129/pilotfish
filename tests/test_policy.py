@@ -5705,33 +5705,46 @@ class PolicyContractTests(unittest.TestCase):
                 )
                 self.assertEqual((config / "backups" / legacy_settings).read_bytes(), pristine)
 
-            with self.subTest(case="original deleted during its copy keeps the copy"):
-                config, original = prepare(
-                    "migrate-source-swept", claude=markers, legacy={legacy_settings: pristine}
-                )
-                # A sweep of $CFG/backups/ deletes the original right after it is moved into place.
-                fake_mv = config.parent / "fake-bin" / "mv"
-                fake_mv.write_text(
-                    "#!/bin/sh\n"
-                    '/bin/mv "$@" || exit $?\n'
-                    f"rm -f '{config / 'backups' / legacy_settings}'\n",
-                    encoding="utf-8",
-                )
-                fake_mv.chmod(0o755)
-                swept, sentinel = run(config, first_stamp)
-                assert_stopped(swept, sentinel, config, original)
-                self.assertIn(b"was removed during its backup", swept.stderr)
-                self.assertFalse((config / "backups" / legacy_settings).exists())
-                self.assertEqual(
-                    (config / "pilotfish-backups" / legacy_settings).read_bytes(), pristine
-                )
-                rerun, sentinel = run(config, second_stamp)
-                self.assertEqual(rerun.returncode, 0, rerun.stderr)
-                self.assertTrue(sentinel.exists())
-                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [legacy_settings])
-                self.assertEqual(
-                    (config / "pilotfish-backups" / legacy_settings).read_bytes(), pristine
-                )
+            # A sweep of $CFG/backups/ deletes the original after its copy passed the first
+            # compare: during the move, or just before the compare of the published copy.
+            for moment, utility, real in (
+                ("during the move", "mv", "/bin/mv"),
+                ("before the final compare", "cmp", "/usr/bin/cmp"),
+            ):
+                with self.subTest(case="original deleted during its copy keeps the copy", moment=moment):
+                    config, original = prepare(
+                        f"migrate-source-swept-{utility}",
+                        claude=markers,
+                        legacy={legacy_settings: pristine},
+                    )
+                    source = config / "backups" / legacy_settings
+                    published = config / "pilotfish-backups" / legacy_settings
+                    fake = config.parent / "fake-bin" / utility
+                    sweep = f"rm -f '{source}'\n"
+                    fake.write_text(
+                        "#!/bin/sh\n"
+                        + (
+                            f'{real} "$@" || exit $?\n' + sweep
+                            if utility == "mv"
+                            else "for last; do :; done\n"
+                            f"if [ \"$last\" = '{published}' ]; then {sweep.strip()}; fi\n"
+                            f'exec {real} "$@"\n'
+                        ),
+                        encoding="utf-8",
+                    )
+                    fake.chmod(0o755)
+                    swept, sentinel = run(config, first_stamp)
+                    assert_stopped(swept, sentinel, config, original)
+                    self.assertIn(b"was removed during its backup", swept.stderr)
+                    self.assertFalse(source.exists())
+                    self.assertEqual(published.read_bytes(), pristine)
+                    rerun, sentinel = run(config, second_stamp)
+                    self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                    self.assertTrue(sentinel.exists())
+                    self.assertEqual(
+                        listing(config, "settings.json.pilotfish-*"), [legacy_settings]
+                    )
+                    self.assertEqual(published.read_bytes(), pristine)
 
             with self.subTest(case="temporary file left by an interrupted run does not stop a rerun"):
                 config, original = prepare(

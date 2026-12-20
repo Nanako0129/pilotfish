@@ -114,13 +114,15 @@ pilotfish_backup_file() {
     echo "Stop: $BACKUP_LABEL backup publication failed." >&2
     exit 1
   fi
-  if [ ! -e "$BACKUP_SOURCE" ] && [ ! -L "$BACKUP_SOURCE" ]; then
-    echo "Stop: $BACKUP_SOURCE was removed during its backup." >&2
-    echo "The copy that matched it is kept at $BACKUP_FINAL. Run this block again." >&2
-    exit 1
-  fi
   if [ -L "$BACKUP_FINAL" ] || [ ! -f "$BACKUP_FINAL" ] || \
       ! cmp -s "$BACKUP_SOURCE" "$BACKUP_FINAL"; then
+    # Checked after the compare fails, so a source removed at any point is caught.
+    if [ ! -e "$BACKUP_SOURCE" ] && [ ! -L "$BACKUP_SOURCE" ] && \
+        [ -f "$BACKUP_FINAL" ] && [ ! -L "$BACKUP_FINAL" ]; then
+      echo "Stop: $BACKUP_SOURCE was removed during its backup." >&2
+      echo "The copy that matched it is kept at $BACKUP_FINAL. Run this block again." >&2
+      exit 1
+    fi
     rm -f "$BACKUP_FINAL"
     echo "Stop: published $BACKUP_LABEL backup verification failed." >&2
     exit 1
