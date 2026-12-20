@@ -3,7 +3,6 @@ name: pilotfish-mech-executor
 description: Mechanical execution of fully specified work - pattern-based refactors and renames, tests that follow existing conventions, documentation updates, bulk multi-file edits from an explicit spec, running a test suite and fixing trivial failures. Use when the task needs no design decisions; give it the goal, exact scope and done criteria.
 subagent: true
 mainAgent: false
-model: flash
 tools: [read_file, edit_file, write_file, run_command]
 ---
 

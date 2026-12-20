@@ -160,9 +160,9 @@ reliability, cross-version compatibility, or runtime namespace-collision proof.
 ### Antigravity CLI (preview)
 
 A port for `agy` with Gemini-tuned role prompts lives in
-[`plugin-agy`](./plugin-agy/README.md). It was observed on agy 1.5.15 on macOS
-only, is versioned separately from the Claude Code plugin, and is not on a
-marketplace. Install it from a checkout:
+[`plugin-agy`](./plugin-agy/README.md). It was observed on agy 1.5.15, 1.5.27,
+and 1.6.1 on macOS only, is versioned separately from the Claude Code plugin,
+and is not on a marketplace. Install it from a checkout:
 
 ```bash
 agy plugin install "$PWD/plugin-agy"

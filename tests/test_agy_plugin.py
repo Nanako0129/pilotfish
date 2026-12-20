@@ -9,19 +9,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugin-agy"
 
-# Tier per role. flash = Hydrogen (High), inherit = the main agent's model
-# (measured on agy 1.5.15, 2026-11-23). pro (Hydrogen XHigh) is unused by choice.
-ROUTING = {
-    "pilotfish-scout": "flash",
-    "pilotfish-mech-executor": "flash",
-    "pilotfish-executor": "flash",
-    "pilotfish-plan-verifier": "inherit",
-    "pilotfish-verifier": "inherit",
-    "pilotfish-security-reviewer": "inherit",
-    "pilotfish-security-executor": "inherit",
+# All seven roles omit frontmatter `model:`: on agy 1.6.1 (measured 2026-12-20),
+# any explicit frontmatter `model:` (both `flash` and `inherit`) silently
+# overrides `invoke_subagent`'s `Model` argument, whereas omitting `model:`
+# lets per-call `Model` take effect and falls back to inheriting the parent.
+ROLES = {
+    "pilotfish-scout",
+    "pilotfish-mech-executor",
+    "pilotfish-executor",
+    "pilotfish-plan-verifier",
+    "pilotfish-verifier",
+    "pilotfish-security-reviewer",
+    "pilotfish-security-executor",
 }
 SKILLS = {"pilotfish-swarm"}
-HARDCODED_MODEL_ID = re.compile(r"\b(?:gemini-\d|claude-(?:opus|sonnet|haiku))", re.I)
+HARDCODED_MODEL_ID = re.compile(
+    r"\b(?:gemini-\d|gemini-[a-z]+-(?:low|medium|high|xhigh)|"
+    r"claude-(?:opus|sonnet|haiku)|"
+    r"gemini\s+(?:neon|carbon|helium|hydrogen|\d))",
+    re.I,
+)
 # Names the agy 1.5.15 loader resolved in a live run. An alias next to its
 # canonical name (view_file + read_file) fails with "tool name conflict", and
 # manage_task is always granted, so neither belongs in a role file.
@@ -50,14 +57,15 @@ class AgyPluginTest(unittest.TestCase):
         self.assertEqual(manifest["name"], "pilotfish")
         self.assertRegex(manifest["version"], r"^\d+\.\d+\.\d+$")
 
-    def test_roles_are_leaf_subagents_with_pinned_tier_and_tools(self) -> None:
+    def test_roles_are_leaf_subagents_with_dynamic_model_and_tools(self) -> None:
         files = {p.stem: p for p in (PLUGIN / "agents").glob("*.md")}
-        self.assertEqual(set(files), set(ROUTING))
+        self.assertEqual(set(files), ROLES)
         for name, path in files.items():
             with self.subTest(role=name):
                 meta = frontmatter(path)
                 self.assertEqual(meta["name"], name)
-                self.assertEqual(meta["model"], ROUTING[name])
+                self.assertNotIn("model", meta)
+                self.assertNotIn("effort", meta)
                 self.assertEqual(meta["subagent"], "true")
                 self.assertEqual(meta["mainAgent"], "false")
                 tools = re.fullmatch(r"\[(.*)\]", meta["tools"]).group(1).split(", ")
@@ -67,18 +75,20 @@ class AgyPluginTest(unittest.TestCase):
                     self.assertFalse(set(tools) & WRITE_TOOLS)
                     # The only capability boundary these roles have: run_command can write.
                     self.assertEqual(meta.get("commandExecutionPolicy"), "sandbox")
-                self.assertIn(LEAF, path.read_text(encoding="utf-8"))
+                body = path.read_text(encoding="utf-8")
+                self.assertIn(LEAF, body)
+                self.assertIsNone(HARDCODED_MODEL_ID.search(body))
 
     def test_policy_fits_the_rule_cap_and_names_only_real_roles(self) -> None:
         policy_bytes = (PLUGIN / "rules" / "AGENTS.md").read_bytes()
         self.assertLessEqual(len(policy_bytes), RULE_FILE_CAP)
         policy_text = policy_bytes.decode("utf-8")
         pattern = r"pilotfish-[a-z]+(?:-[a-z]+)?"
-        self.assertEqual(set(re.findall(pattern, policy_text)), set(ROUTING) | SKILLS)
+        self.assertEqual(set(re.findall(pattern, policy_text)), ROLES | SKILLS)
         self.assertIsNone(HARDCODED_MODEL_ID.search(policy_text))
         for path in (PLUGIN / "agents").glob("*.md"):
             body = path.read_text(encoding="utf-8")
-            self.assertLessEqual(set(re.findall(pattern, body)), set(ROUTING), path.name)
+            self.assertLessEqual(set(re.findall(pattern, body)), ROLES, path.name)
 
     def test_swarm_skill_covers_all_roles_and_avoids_hardcoded_models(self) -> None:
         skill_dirs = {p.parent.name: p for p in (PLUGIN / "skills").glob("*/SKILL.md")}
@@ -99,7 +109,7 @@ class AgyPluginTest(unittest.TestCase):
         self.assertIn('swarm{action:"model"', text)
         self.assertIn("@coordinator", text)
         self.assertIn("read-only by", text.lower())
-        for role in ROUTING:
+        for role in ROLES:
             self.assertIn(f"`{role}`", text)
             rel_link = f"../../agents/{role}.md"
             self.assertIn(rel_link, text)
@@ -140,9 +150,25 @@ class AgyPluginTest(unittest.TestCase):
         cases = [
             ("gemini-4-hydrogen-tiered-high", compact, True),
             ("gemini-3.8-flash-high", compact, True),
+            ("gemini-3.5-flash-lite", compact, True),
             ("models/Gemini-4-Hydrogen (High)", compact, True),
             ("gemini-4-hydrogen-medium", spaced, True),
+            ("gemini-helium-low", compact, True),
+            ("gemini-helium-high", compact, True),
+            ("gemini-helium-tiered-xhigh", compact, True),
+            ("gemini-4-neon-low", compact, True),
+            ("gemini-4-carbon-low", spaced, True),
+            ("claude-opus-5-5-low", compact, True),
+            ("Gemini Neon (Low)", compact, True),
+            ("gemini-pro-orchestrator-neon", compact, True),
+            ("Orchestrator (Neon)", spaced, True),
             ("gemini-4-neon-high", compact, False),
+            ("gemini-4-neon-medium", compact, False),
+            ("gemini-4-neon-xhigh", compact, False),
+            ("gemini-4-carbon-high", compact, False),
+            ("gemini-4-carbon-medium", compact, False),
+            ("claude-opus-5-5-high", compact, False),
+            ("claude-opus-5-5-medium", compact, False),
             ("auto", spaced, False),
         ]
         for model, separators, warns in cases:
@@ -162,7 +188,10 @@ class AgyPluginTest(unittest.TestCase):
                 if warns:
                     msg = steps[0]["systemMessage"]["systemMessage"]
                     self.assertIn(model, msg)
+                    self.assertIn("invoke_subagent", msg)
                     self.assertIn("pilotfish-swarm", msg)
+                    self.assertIn("do NOT ignore it", msg)
+                    self.assertIn("pilotfish-security-reviewer", msg)
 
 if __name__ == "__main__":
     unittest.main()

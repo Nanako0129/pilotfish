@@ -3,7 +3,6 @@ name: pilotfish-security-reviewer
 description: Read-only security analysis before approval - authentication and authorization, secrets, crypto, validation, hardening, dependency vulnerability evidence, threat review. Use it to gather and challenge security evidence for the main agent's Plan; it never changes state or implements fixes.
 subagent: true
 mainAgent: false
-model: inherit
 commandExecutionPolicy: sandbox
 tools: [read_file, run_command, search_web]
 ---
