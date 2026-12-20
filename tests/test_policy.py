@@ -6081,6 +6081,38 @@ class PolicyContractTests(unittest.TestCase):
                     (config / "backups" / restored_legacy).read_bytes(), b'{"model":"older"}\n'
                 )
 
+            for direction, new_name, old_name, expected_msg in (
+                ("new-retired-old-active", restored_legacy, legacy, b"was already retired at"),
+                ("old-retired-new-active", legacy, restored_legacy, b"was retired while"),
+            ):
+                with self.subTest(case="interrupted baseline retirement stops until finished", direction=direction):
+                    config = prepare(f"partial-retire-{direction}")
+                    (config / "CLAUDE.md").write_bytes(b"user policy\n")
+                    (config / "settings.json").write_bytes(b'{"model":"haiku"}\n')
+                    (config / "pilotfish-backups" / new_name).write_bytes(b'{"model":"pristine"}\n')
+                    (config / "backups" / old_name).write_bytes(b'{"model":"pristine"}\n')
+                    stopped = run(config, install, second_stamp)
+                    self.assertNotEqual(stopped.returncode, 0)
+                    self.assertIn(expected_msg, stopped.stderr)
+                    self.assertIn(b"finish Uninstall step 4", stopped.stderr)
+                    self.assertEqual(settings_backups(config / "pilotfish-backups"), [new_name])
+                    self.assertEqual(settings_backups(config / "backups"), [old_name])
+                    # Finishing Uninstall step 4 retires the remaining copy, then install saves a new baseline.
+                    finished = run(config, mark)
+                    self.assertEqual(finished.returncode, 0, finished.stderr)
+                    self.assertEqual(settings_backups(config / "pilotfish-backups"), [restored_legacy])
+                    self.assertEqual(settings_backups(config / "backups"), [restored_legacy])
+                    reinstalled = run(config, install, second_stamp)
+                    self.assertEqual(reinstalled.returncode, 0, reinstalled.stderr)
+                    self.assertEqual(
+                        settings_backups(config / "pilotfish-backups"),
+                        [f"settings.json.pilotfish-{second_stamp}", restored_legacy],
+                    )
+                    self.assertEqual(
+                        (config / "pilotfish-backups" / f"settings.json.pilotfish-{second_stamp}").read_bytes(),
+                        b'{"model":"haiku"}\n',
+                    )
+
     def test_fresh_install_defaults_to_opus_with_sonnet_fallback(self) -> None:
         settings = json.loads(
             (ROOT / "templates/settings.snippet.json").read_text(encoding="utf-8")

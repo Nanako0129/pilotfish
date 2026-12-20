@@ -165,9 +165,27 @@ done
 for LEGACY_BACKUP in "$LEGACY_BACKUPS"/settings.json.pilotfish-* \
     "$LEGACY_BACKUPS"/CLAUDE.md.pilotfish-*; do
   if [ -e "$LEGACY_BACKUP" ] || [ -L "$LEGACY_BACKUP" ]; then
+    LEGACY_NAME=${LEGACY_BACKUP##*/}
     LEGACY_LABEL=$(pilotfish_retained_label "$LEGACY_BACKUP")
     pilotfish_retained_file "$LEGACY_BACKUP" "$LEGACY_LABEL"
-    MIGRATED_BACKUP="$BACKUPS/${LEGACY_BACKUP##*/}"
+    case "$LEGACY_NAME" in
+      settings.json.pilotfish-upgrade-*) ;;
+      settings.json.pilotfish-restored-*)
+        UNRETIRED_BACKUP="$BACKUPS/settings.json.pilotfish-${LEGACY_NAME#settings.json.pilotfish-restored-}"
+        if [ -e "$UNRETIRED_BACKUP" ] || [ -L "$UNRETIRED_BACKUP" ]; then
+          echo "Stop: $LEGACY_BACKUP was retired while $UNRETIRED_BACKUP is not; finish Uninstall step 4 before installing." >&2
+          exit 1
+        fi
+        ;;
+      settings.json.pilotfish-*)
+        RETIRED_BACKUP="$BACKUPS/settings.json.pilotfish-restored-${LEGACY_NAME#settings.json.pilotfish-}"
+        if [ -e "$RETIRED_BACKUP" ] || [ -L "$RETIRED_BACKUP" ]; then
+          echo "Stop: $LEGACY_BACKUP was already retired at $RETIRED_BACKUP; finish Uninstall step 4 before installing." >&2
+          exit 1
+        fi
+        ;;
+    esac
+    MIGRATED_BACKUP="$BACKUPS/$LEGACY_NAME"
     if [ -e "$MIGRATED_BACKUP" ] || [ -L "$MIGRATED_BACKUP" ]; then
       pilotfish_retained_file "$MIGRATED_BACKUP" "$LEGACY_LABEL"
       if ! cmp -s "$LEGACY_BACKUP" "$MIGRATED_BACKUP"; then
@@ -237,7 +255,7 @@ fi
 mkdir -p "$CFG/agents"
 ```
 
-This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` exists but is a symlink, unreadable, or not a regular file, if an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file, if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, or if a required destination collides, stop and do not change settings, agent files, or `CLAUDE.md`. If a source is removed while it is being backed up, the block keeps the copy that matched it and stops; run the block again. A source that did not exist requires no backup.
+This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` exists but is a symlink, unreadable, or not a regular file, if an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file, if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, if a baseline was only partially retired across the two backup folders, or if a required destination collides, stop and do not change settings, agent files, or `CLAUDE.md`. If a source is removed while it is being backed up, the block keeps the copy that matched it and stops; run the block again. A source that did not exist requires no backup.
 
 > **Note:** If `$CFG/settings.json` did not exist before this install (fresh machine), there is no settings backup — record in your final summary that the pre-install state had **no `model` key**. A future uninstall finds no baseline and asks whether to remove `model` or keep it; this record is the evidence for answering *remove*.
 
