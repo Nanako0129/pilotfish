@@ -840,6 +840,7 @@ class PluginHookTests(unittest.TestCase):
                 "# Backups left in $CFG/backups/ by older installs",
                 "differs from its original in `$CFG/backups/`",
                 "For an install made before backups moved there, also look in `$CFG/backups/`.",
+                '"$CFG/backups"/settings.json.pilotfish-*; do',
             ),
         }
         for name, phrases in allowed.items():

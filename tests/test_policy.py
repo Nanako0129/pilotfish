@@ -5949,6 +5949,138 @@ class PolicyContractTests(unittest.TestCase):
             self.assertIn("If `$CFG/CLAUDE.md` exists but is a symlink, unreadable", stop_rule)
             self.assertIn("`$CFG/pilotfish-backups/`", uninstall)
 
+    def test_uninstall_marks_used_baselines_so_reinstall_saves_a_new_one(self) -> None:
+        installer = (ROOT / "install/AGENT-INSTALL.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"```bash\n(?P<body>.*?)\n```", installer, re.DOTALL)
+        install_blocks = [block for block in blocks if "SETTINGS_BACKUP_EXISTS=0" in block]
+        mark_blocks = [block for block in blocks if "USED_BASELINE" in block]
+        self.assertEqual(len(install_blocks), 1)
+        self.assertEqual(len(mark_blocks), 1)
+        install, mark = install_blocks[0], mark_blocks[0]
+        uninstall = installer[installer.index("## Uninstall") :]
+        self.assertIn(mark, uninstall)
+        self.assertIn("whatever the user chose there", uninstall)
+        self.assertIn("Never restore from a `settings.json.pilotfish-restored-*` backup", uninstall)
+        self.assertIn("settings.json.pilotfish-restored-*) ;;", install)
+
+        markers = b"<!-- pilotfish:begin -->\npolicy\n<!-- pilotfish:end -->\n"
+        first_stamp = "20260823-020304"
+        second_stamp = "20260823-020305"
+        legacy = "settings.json.pilotfish-00000000-000000"
+        restored_legacy = "settings.json.pilotfish-restored-00000000-000000"
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+
+            def prepare(name: str) -> Path:
+                config = base / name / "config"
+                (config / "pilotfish-backups").mkdir(parents=True)
+                (config / "backups").mkdir()
+                return config
+
+            def run(
+                config: Path, script: str, stamp: str = first_stamp
+            ) -> subprocess.CompletedProcess[bytes]:
+                fake_bin = config.parent / "fake-bin"
+                fake_bin.mkdir(exist_ok=True)
+                fake_date = fake_bin / "date"
+                fake_date.write_text(
+                    "#!/bin/sh\n" f"printf '%s\\n' '{stamp}'\n", encoding="utf-8"
+                )
+                fake_date.chmod(0o755)
+                return subprocess.run(
+                    ["/bin/sh", "-c", script],
+                    cwd=config.parent,
+                    env={
+                        "CLAUDE_CONFIG_DIR": str(config),
+                        "HOME": str(config.parent / "home"),
+                        "PATH": f"{fake_bin}:/usr/bin:/bin",
+                    },
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+
+            def settings_backups(folder: Path) -> list[str]:
+                return sorted(path.name for path in folder.glob("settings.json.pilotfish-*"))
+
+            with self.subTest(case="reinstall after uninstall saves a new baseline"):
+                config = prepare("reinstall")
+                backups = config / "pilotfish-backups"
+                (config / "CLAUDE.md").write_bytes(b"user policy\n")
+                (config / "settings.json").write_bytes(b'{"model":"sonnet"}\n')
+                installed = run(config, install, first_stamp)
+                self.assertEqual(installed.returncode, 0, installed.stderr)
+                self.assertEqual(
+                    settings_backups(backups), [f"settings.json.pilotfish-{first_stamp}"]
+                )
+                # Steps 3.2-3.4, then Uninstall steps 1-3 restore the user's files.
+                (config / "CLAUDE.md").write_bytes(b"user policy\n" + markers)
+                (config / "settings.json").write_bytes(b'{"model":"opus"}\n')
+                (config / "CLAUDE.md").write_bytes(b"user policy\n")
+                (config / "settings.json").write_bytes(b'{"model":"sonnet"}\n')
+                marked = run(config, mark)
+                self.assertEqual(marked.returncode, 0, marked.stderr)
+                self.assertEqual(
+                    settings_backups(backups),
+                    [f"settings.json.pilotfish-restored-{first_stamp}"],
+                )
+                # The user changes model, then installs again.
+                (config / "settings.json").write_bytes(b'{"model":"haiku"}\n')
+                reinstalled = run(config, install, second_stamp)
+                self.assertEqual(reinstalled.returncode, 0, reinstalled.stderr)
+                self.assertEqual(
+                    settings_backups(backups),
+                    [
+                        f"settings.json.pilotfish-{second_stamp}",
+                        f"settings.json.pilotfish-restored-{first_stamp}",
+                    ],
+                )
+                self.assertEqual(
+                    (backups / f"settings.json.pilotfish-{second_stamp}").read_bytes(),
+                    b'{"model":"haiku"}\n',
+                )
+                self.assertEqual(
+                    (backups / f"settings.json.pilotfish-restored-{first_stamp}").read_bytes(),
+                    b'{"model":"sonnet"}\n',
+                )
+
+            with self.subTest(case="old-folder original is marked too; upgrade backup kept"):
+                config = prepare("both-folders")
+                upgrade = f"settings.json.pilotfish-upgrade-{first_stamp}"
+                for folder in ("backups", "pilotfish-backups"):
+                    (config / folder / legacy).write_bytes(b'{"model":"pristine"}\n')
+                (config / "pilotfish-backups" / upgrade).write_bytes(b'{"model":"opus"}\n')
+                marked = run(config, mark)
+                self.assertEqual(marked.returncode, 0, marked.stderr)
+                self.assertEqual(settings_backups(config / "backups"), [restored_legacy])
+                self.assertEqual(
+                    settings_backups(config / "pilotfish-backups"), [restored_legacy, upgrade]
+                )
+                (config / "CLAUDE.md").write_bytes(b"user policy\n")
+                (config / "settings.json").write_bytes(b'{"model":"haiku"}\n')
+                reinstalled = run(config, install, second_stamp)
+                self.assertEqual(reinstalled.returncode, 0, reinstalled.stderr)
+                self.assertEqual(
+                    settings_backups(config / "pilotfish-backups"),
+                    [f"settings.json.pilotfish-{second_stamp}", restored_legacy, upgrade],
+                )
+
+            with self.subTest(case="a name collision renames nothing"):
+                config = prepare("collision")
+                (config / "pilotfish-backups" / legacy).write_bytes(b'{"model":"pristine"}\n')
+                (config / "backups" / legacy).write_bytes(b'{"model":"pristine"}\n')
+                (config / "backups" / restored_legacy).write_bytes(b'{"model":"older"}\n')
+                collided = run(config, mark)
+                self.assertNotEqual(collided.returncode, 0)
+                self.assertIn(b"already exists; nothing was renamed", collided.stderr)
+                self.assertEqual(settings_backups(config / "pilotfish-backups"), [legacy])
+                self.assertEqual(
+                    settings_backups(config / "backups"), [legacy, restored_legacy]
+                )
+                self.assertEqual(
+                    (config / "backups" / restored_legacy).read_bytes(), b'{"model":"older"}\n'
+                )
+
     def test_fresh_install_defaults_to_opus_with_sonnet_fallback(self) -> None:
         settings = json.loads(
             (ROOT / "templates/settings.snippet.json").read_text(encoding="utf-8")

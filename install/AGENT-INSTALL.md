@@ -196,10 +196,11 @@ if [ -f "$CFG/CLAUDE.md" ] && [ ! -L "$CFG/CLAUDE.md" ] && \
   PILOTFISH_INSTALLED=1
 fi
 
-# settings backup: once only. Made on a fresh install it is the pre-install baseline;
+# settings backup: once per install. Made on a fresh install it is the pre-install baseline;
 # made on an upgrade it is labelled -upgrade- and is never a baseline.
 # A fresh install counts only baselines, so an -upgrade- backup left by an
-# earlier install does not stop it from saving one.
+# earlier install does not stop it from saving one. A -restored- backup is a
+# baseline that an Uninstall already used: it never counts.
 SETTINGS_BACKUP_EXISTS=0
 for EXISTING_BACKUP in "$BACKUPS"/settings.json.pilotfish-*; do
   if [ -e "$EXISTING_BACKUP" ] || [ -L "$EXISTING_BACKUP" ]; then
@@ -210,6 +211,7 @@ for EXISTING_BACKUP in "$BACKUPS"/settings.json.pilotfish-*; do
           SETTINGS_BACKUP_EXISTS=1
         fi
         ;;
+      settings.json.pilotfish-restored-*) ;;
       *) SETTINGS_BACKUP_EXISTS=1 ;;
     esac
   fi
@@ -240,6 +242,8 @@ This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` e
 > **Note:** If `$CFG/settings.json` did not exist before this install (fresh machine), there is no settings backup — record in your final summary that the pre-install state had **no `model` key**. A future uninstall finds no baseline and asks whether to remove `model` or keep it; this record is the evidence for answering *remove*.
 
 > **Note:** A settings backup named `settings.json.pilotfish-upgrade-<stamp>` was made when pilotfish was already installed and no earlier settings backup could be found. It holds pilotfish's values, not the pre-install state. Say so in your final summary.
+
+> **Note:** A settings backup named `settings.json.pilotfish-restored-<stamp>` is a baseline that an earlier Uninstall already used (Uninstall step 4). It is kept for reference only. It does not stop this install from saving a new baseline.
 
 ### 3.2 settings.json — merge, key by key
 
@@ -299,4 +303,31 @@ On request, reverse the three targets:
 
 1. Delete the eight files from `$CFG/agents/` (only ones whose content matches pilotfish templates — show a diff first if they were customized).
 2. Remove the block from `<!-- pilotfish:begin -->` through `<!-- pilotfish:end -->` (inclusive) in `$CFG/CLAUDE.md`; delete the file only if that leaves it empty and the user confirms.
-3. In `$CFG/settings.json`: restore `model` from the **oldest** baseline settings backup, `settings.json.pilotfish-<YYYYMMDD-HHMMSS>`, in `$CFG/pilotfish-backups/`. For an install made before backups moved there, also look in `$CFG/backups/`. Never restore from a `settings.json.pilotfish-upgrade-*` backup: it was made from a settings file pilotfish had already changed. Before restoring, show the user the backup's path and its `model` value and get confirmation, because a backup made by an older install during an upgrade can hold pilotfish's own value and cannot be told apart by its name. If the baseline backup has no `model` key, **remove** the `model` key instead of leaving the pilotfish value. If no baseline backup exists, the pre-install value is unknown, not necessarily absent: say so, show the current `model` value, and ask whether to remove `model` or keep it. If the user declines the restore, ask the same question. Remove `fallbackModel` if the user doesn't want it. Leave `availableModels` additions in place unless asked — they are harmless.
+3. In `$CFG/settings.json`: restore `model` from the **oldest** baseline settings backup, `settings.json.pilotfish-<YYYYMMDD-HHMMSS>`, in `$CFG/pilotfish-backups/`. For an install made before backups moved there, also look in `$CFG/backups/`. Never restore from a `settings.json.pilotfish-upgrade-*` backup: it was made from a settings file pilotfish had already changed. Never restore from a `settings.json.pilotfish-restored-*` backup: an earlier Uninstall already used it, and the settings may have changed since. Before restoring, show the user the backup's path and its `model` value and get confirmation, because a backup made by an older install during an upgrade can hold pilotfish's own value and cannot be told apart by its name. If the baseline backup has no `model` key, **remove** the `model` key instead of leaving the pilotfish value. If no baseline backup exists, the pre-install value is unknown, not necessarily absent: say so, show the current `model` value, and ask whether to remove `model` or keep it. If the user declines the restore, ask the same question. Remove `fallbackModel` if the user doesn't want it. Leave `availableModels` additions in place unless asked — they are harmless.
+4. After step 3, whatever the user chose there, run this block. It renames every baseline settings backup in both folders to `settings.json.pilotfish-restored-<stamp>`, so that a later install saves a new baseline instead of reusing this one. It deletes nothing. If a target name already exists, it stops before renaming anything; show the user the message.
+
+```bash
+set -eu
+
+CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"   # Step 0
+for PASS in check rename; do
+  for USED_BASELINE in "$CFG/pilotfish-backups"/settings.json.pilotfish-* \
+      "$CFG/backups"/settings.json.pilotfish-*; do
+    case "${USED_BASELINE##*/}" in
+      settings.json.pilotfish-upgrade-*|settings.json.pilotfish-restored-*) continue ;;
+    esac
+    if [ -f "$USED_BASELINE" ] && [ ! -L "$USED_BASELINE" ]; then
+      RESTORED_NAME="settings.json.pilotfish-restored-${USED_BASELINE##*/settings.json.pilotfish-}"
+      RESTORED="${USED_BASELINE%/*}/$RESTORED_NAME"
+      if [ "$PASS" = check ]; then
+        if [ -e "$RESTORED" ] || [ -L "$RESTORED" ]; then
+          echo "Stop: $RESTORED already exists; nothing was renamed." >&2
+          exit 1
+        fi
+      else
+        mv "$USED_BASELINE" "$RESTORED"
+      fi
+    fi
+  done
+done
+```
