@@ -39,8 +39,8 @@ flowchart TD
     SHAPE["Interaction shape: explore_then_plan"]
     RO["First turn: discovery_read_only
 (no writes before authorization)"]
-    AUTH{"User authorizes PDD
-spec authoring?"}
+    AUTH{"pdd-kit listed AND user
+authorizes PDD spec authoring?"}
     PLAN["pdd-plan: write specs, stubs,
 SPOTs, plans/ & research/
 (plan-only writes docs only)"]
@@ -57,11 +57,19 @@ integration wiring, out-of-spec paths"]
     SPECFIX["Spec defect found ->
 return to pdd-plan / new epoch
 (never weaken approved spec)"]
+    STD_PLAN["Standalone pilotfish Plan
+(remains read-only until approval) +
+pilotfish plan-verifier when triggered"]
+    STD_APPROVE{"Explicit user approval"}
+    STD_IMPL["Implementation +
+pilotfish verifier when risk-triggered"]
 
     SHAPE --> RO --> AUTH
     AUTH -->|Yes| PLAN --> ADV1 --> APPROVE
-    AUTH -->|No / pdd-kit absent| ADV1
+    AUTH -->|No / pdd-kit absent| STD_PLAN --> STD_APPROVE
+    AUTH -->|Pending authorization| RO
     APPROVE -->|Approved| PROVE --> VERIFY
+    STD_APPROVE -->|Approved| STD_IMPL
     PROVE -.->|Spec defect| SPECFIX -.-> PLAN
     VERIFY -.->|Spec defect| SPECFIX
 ```
@@ -100,7 +108,7 @@ These three disciplines apply in pilotfish whether or not `pdd-kit` is installed
 | Platform | How PDD skills are discovered | How cross-family PDD adversaries run | Policy & parity files |
 |---|---|---|---|
 | Claude Code (template + Plugin) | Listed skills in session (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`) | Cross-model adversary sessions / tools per `pdd-kit` without overriding pilotfish named-role routing outside PDD | [claude-md.orchestration.md](../templates/claude-md.orchestration.md), [ambient.md](../plugin/policy/ambient.md), [enforcement.md](./enforcement.md) |
-| Antigravity (`plugin-agy`) | Listed skills in session | Route cross-family PDD adversaries through `pilotfish-swarm` (keeping star topology, leaf boundaries, and frontier/effort floors) | [AGENTS.md](../plugin-agy/rules/AGENTS.md), [SKILL.md](../plugin-agy/skills/pilotfish-swarm/SKILL.md), [agy-parity.md](./agy-parity.md) |
+| Antigravity (`plugin-agy`) | Listed skills in session | Use `pilotfish-swarm` when a required adversary model family is not in `invoke_subagent`'s live `Model` options, isolating pre-approval adversaries in `workspace: "branch"` (discarded via `kill` without merging) while keeping star topology, leaf boundaries, and frontier/effort floors | [AGENTS.md](../plugin-agy/rules/AGENTS.md), [SKILL.md](../plugin-agy/skills/pilotfish-swarm/SKILL.md), [agy-parity.md](./agy-parity.md) |
 | pi (`plugin-pi`) | Listed skills in session | Per-call `model` selection within `modelScope` for PDD adversaries while keeping leaf and approval gates | [POLICY.md](../plugin-pi/rules/POLICY.md), [pi-parity.md](../plugin-pi/docs/pi-parity.md) |
 
 ---
@@ -122,15 +130,18 @@ The standalone convergence rules (stateful/protocol/script/migration Plan comple
 |---|---|---|
 | Claude Code | Run the upstream `pdd-kit` installer with `--agents claude` (preview with `--dry-run` first) | Configure cross-model review per `pdd-kit` docs |
 | pi (`plugin-pi`) | Run the upstream `pdd-kit` installer with `--agents pi` (preview with `--dry-run` first) | Allow two non-Main model families in `subagents.modelScope` |
-| Antigravity (`plugin-agy`) | `agy` is not yet in `pdd-kit`'s `--agents` list: install the CLI with `--minimal`, then place `pdd-kit`'s skills (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`, and needed backend skills) in `.agents/skills/` (per-repo) or `~/.gemini/config/skills/` (global) | Use `pilotfish-swarm` with live models (`swarm{action:"models", all:true}`) spanning two families other than Main's |
+| Antigravity (`plugin-agy`) | `agy` is not yet in `pdd-kit`'s `--agents` list: install the CLI with `--minimal`, then place `pdd-kit`'s skills (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`, and needed backend skills) in `.agents/skills/` (per-repo) or `~/.gemini/config/skills/` (global) | Use `pilotfish-swarm` (`swarm{action:"models", all:true}`) when a required adversary family is not in `invoke_subagent`'s live `Model` options, isolating adversaries in `workspace: "branch"` |
 
 ```bash
-# Preview the upstream pdd-kit installer before making any changes:
-curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --dry-run
+# Download the upstream installer once, inspect it, and reuse that exact reviewed file:
+curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh -o /tmp/pdd-kit-install.sh
+less /tmp/pdd-kit-install.sh
+bash /tmp/pdd-kit-install.sh --dry-run
 
-# Example: install for Claude Code and pi, or CLI-only (--minimal) for agy:
-curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --agents claude,pi
-curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash -s -- --minimal
+# After reviewing /tmp/pdd-kit-install.sh and the dry-run output, run that same file:
+bash /tmp/pdd-kit-install.sh --agents claude,pi
+# Or CLI-only (--minimal) for agy:
+bash /tmp/pdd-kit-install.sh --minimal
 ```
 
 > **Trust boundary:** `pdd-kit` is an external research prototype from Microsoft Research and GitHub Next. Review its release and run `--dry-run` before installing; pilotfish agents never download or install `pdd-kit` or proof backends on their own.

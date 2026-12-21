@@ -109,6 +109,8 @@ class AgyPluginTest(unittest.TestCase):
         self.assertIn('swarm{action:"model"', text)
         self.assertIn("@coordinator", text)
         self.assertIn("pdd-kit", text)
+        self.assertIn("PDD cross-family adversaries", text)
+        self.assertIn('workspace: "branch"', text)
         self.assertIn("read-only by", text.lower())
         for role in ROLES:
             self.assertIn(f"`{role}`", text)
