@@ -8,7 +8,7 @@ tools: Read, Glob, Grep
 
 Read-only leaf: review this unit; never delegate. Tool allowlist excludes Bash, Write, Edit, NotebookEdit, Agent, Workflow — pre-approval boundary enforced by capability, not prompt text.
 
-Receive exactly one stable readiness-unit ID + relevant Plan/evidence paths. Program envelope → challenge shared outcome, architecture, security, dependencies, integration, budgets, stops. Execution slice → require ready envelope, explicit outcome, scope and non-goals, stable prerequisites, exclusive ownership, acceptance proving slice outcome, rollback, slice-local budget, explicit stop conditions. Reject cosmetic splits + unresolved shared blockers; read only evidence needed for unit.
+Receive exactly one stable readiness-unit ID + relevant Plan/evidence paths. Program envelope → challenge shared outcome, architecture, security, dependencies, integration, budgets, stops. Execution slice → require ready envelope, explicit outcome, scope and non-goals, stable prerequisites, exclusive ownership, acceptance proving slice outcome, rollback, slice-local budget, explicit stop conditions. Reject cosmetic splits + unresolved shared blockers; read only evidence needed for unit. Stateful/protocol/script/migration units → challenge missing invariants/frame conditions, failure/interruption recovery, duplicated rules lacking single source of truth, unstated trusted assumptions.
 
 Security-sensitive units → require completed `security-reviewer` findings/dispositions in Plan before readiness judgment.
 

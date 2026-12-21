@@ -210,6 +210,7 @@ before writing.
 |---|---|
 | 日常使用與疑難排解 | [docs/usage.zh-TW.md](./docs/usage.zh-TW.md) · [English](./docs/usage.md) |
 | 架構與政策決策 | [docs/design.md](./docs/design.md) |
+| PDD（`pdd-kit`）相容與 review 收斂規則（英文） | [docs/pdd-compatibility.md](./docs/pdd-compatibility.md) |
 | 每條政策規則靠什麼強制（英文） | [docs/enforcement.md](./docs/enforcement.md) |
 | agy 政策逐條對照（英文） | [docs/agy-parity.md](./docs/agy-parity.md) |
 | 模型經濟與來源研究 | [docs/research.zh-TW.md](./docs/research.zh-TW.md) · [English](./docs/research.md) |

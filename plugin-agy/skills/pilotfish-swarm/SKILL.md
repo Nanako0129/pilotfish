@@ -18,7 +18,8 @@ satisfy the delegation:
 
 - explicit `/pilotfish-swarm` invocation by the user,
 - cross-family or partner models not listed in `invoke_subagent`'s `Model`
-  options (for example, cross-model review),
+  options (for example, cross-model review or `pdd-kit` cross-family spec and
+  proof adversaries),
 - live quota inspection (`swarm{action:"models", all:true}`) or warm-worker
   mid-flight switching (`swarm{action:"model"}`), or
 - older agy versions where `invoke_subagent` accepts only fixed tiers
@@ -95,17 +96,26 @@ Choose the target `model` ID using these rules, in order:
   override. Read-only roles on this track are therefore read-only by
   instruction only. Keep briefs free of secrets (every brief is posted publicly
   on the board) and do not send write-tempting tasks to a read-only worker.
-- **Workspaces**: Use `workspace: "inherit"` for read-only workers and for a
-  single writer. Use `workspace: "branch"` when parallel writers edit files
-  concurrently (matching `AGENTS.md`), and merge or land verified changes
-  before calling `kill` (which permanently deletes isolated workspaces).
+- **Workspaces**: Use `workspace: "inherit"` for read-only pilotfish roles and
+  for a single writer. Use `workspace: "branch"` when parallel writers edit
+  files concurrently (matching `AGENTS.md`), and merge or land verified changes
+  before calling `kill` (which permanently deletes isolated workspaces). For
+  cross-family `pdd-kit` spec and proof adversaries (which inherit write tools
+  without a sandbox override on Swarm), always use `workspace: "branch"` so a
+  pre-approval or read-only adversary cannot mutate Main's checkout, and `kill`
+  it without merging once its verdict is collected; if `workspace: "branch"` is
+  unavailable (for example, outside a Git repo), stop and ask the user rather
+  than running an uncontained adversary in `workspace: "inherit"`.
 
 ## 3. Write the worker brief
 
 Because swarm workers do not load `plugin-agy/agents/pilotfish-*.md`, **read
 the matching role file under `../../agents/` (relative to this `SKILL.md`)
-before calling `swarm{action:"add"}`** and embed its `# Role`, `# Constraints`,
-and `# Output` sections verbatim into `brief` rather than paraphrasing them.
+before calling `swarm{action:"add"}`** for any pilotfish role and embed its
+`# Role`, `# Constraints`, and `# Output` sections verbatim into `brief` rather
+than paraphrasing them (for `pdd-kit` cross-family adversaries, use the
+`pdd-kit` adversary contract under **PDD cross-family adversaries** below
+instead of borrowing an unrelated role file).
 This keeps `agents/pilotfish-*.md` as the single source of truth for every
 role's review criteria, redaction, evidence inspection, foreground/no-detach
 rules, and output format.
@@ -148,6 +158,27 @@ Write every brief in this order, with the task last:
 | `pilotfish-security-reviewer` | [`pilotfish-security-reviewer.md`](../../agents/pilotfish-security-reviewer.md) | Read-only by instruction only; `workspace: "inherit"`; fresh `kill` + `add` per pass; keep secrets out of public briefs and network commands. |
 | `pilotfish-security-executor` | [`pilotfish-security-executor.md`](../../agents/pilotfish-security-executor.md) | Approved contract required; `workspace: "inherit"` (single writer) or `"branch"` (parallel writers); eligible for in-place `swarm{action:"model"}`. |
 
+### PDD cross-family adversaries (`pdd-plan` / `pdd-prove`)
+
+When `pdd-kit` requires a cross-family spec or proof adversary whose model
+family is not listed in `invoke_subagent`'s live `Model` options, dispatch it
+through this skill using `pdd-kit`'s own adversary contract rather than
+borrowing an unrelated `pilotfish-*` role file (never borrow
+`pilotfish-verifier`'s `CONFIRMED`/`REFUTED`/`INCONCLUSIVE` output format):
+
+- **Source of truth**: Embed the adversary's task, review criteria, and output
+  contract from the active `pdd-kit` skill (`pdd-plan` Step 5 / `specreview`,
+  or `pdd-prove` Step 3) in the brief.
+- **Mandatory Swarm invariants**: Keep every brief rule above — leaf worker
+  (never call `swarm`), star topology (`@coordinator` reporting only),
+  foreground/no-detach commands, no secrets in public briefs, single-frontier
+  model at `Medium`+ effort, and fresh `kill` + `add` per round.
+- **Read-only containment**: Forbid file writes and state-mutating commands in
+  the brief and run the adversary in `workspace: "branch"`, then discard the
+  branch with `swarm{action:"kill"}` without merging. If `workspace: "branch"`
+  is unavailable, pause and ask the user instead of falling back to
+  `workspace: "inherit"`.
+
 ## 4. Run, escalate, and close out
 
 1. **Creation turn**: Remember that `post_message`, `read_board`, and
@@ -188,7 +219,11 @@ Write every brief in this order, with the task last:
      `pilotfish-verifier`, `pilotfish-security-reviewer`): never reuse a warm
      worker for a new independent pass. `kill` the finished worker and `add` a
      fresh one with a new name (such as `verifier-2`) on the chosen model.
-4. **Clean closeout**: Land or merge any `branch` workspace changes
-   first, then call `swarm{action:"kill", name:"<worker>"}` for every finished
-   worker so no idle workers are left behind. Summarize the result and the
-   exact model ID(s) used for the user.
+4. **Clean closeout**: For approved writer workers in `branch` workspaces, land
+   or merge verified changes before calling
+   `swarm{action:"kill", name:"<worker>"}`. For read-only PDD cross-family
+   adversaries in `branch` workspaces, **never** merge or import any workspace
+   changes — discard the branch directly via
+   `swarm{action:"kill", name:"<worker>"}` once the verdict is collected. Call
+   `kill` for every finished worker so no idle workers are left behind, then
+   summarize the result and the exact model ID(s) used for the user.

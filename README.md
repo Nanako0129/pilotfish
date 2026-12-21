@@ -234,6 +234,7 @@ before writing.
 |---|---|
 | Daily use and troubleshooting | [docs/usage.md](./docs/usage.md) · [繁體中文](./docs/usage.zh-TW.md) |
 | Architecture and policy decisions | [docs/design.md](./docs/design.md) |
+| PDD (`pdd-kit`) compatibility and review convergence | [docs/pdd-compatibility.md](./docs/pdd-compatibility.md) |
 | What enforces each policy rule | [docs/enforcement.md](./docs/enforcement.md) |
 | Where the agy policy carries each rule | [docs/agy-parity.md](./docs/agy-parity.md) |
 | Model economics and source research | [docs/research.md](./docs/research.md) · [繁體中文](./docs/research.zh-TW.md) |
