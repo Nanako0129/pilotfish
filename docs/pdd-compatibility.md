@@ -107,9 +107,9 @@ These three disciplines apply in pilotfish whether or not `pdd-kit` is installed
 
 | Platform | How PDD skills are discovered | How cross-family PDD adversaries run | Policy & parity files |
 |---|---|---|---|
-| Claude Code (template + Plugin) | Listed skills in session (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`) | Cross-model adversary sessions / tools per `pdd-kit` without overriding pilotfish named-role routing outside PDD | [claude-md.orchestration.md](../templates/claude-md.orchestration.md), [ambient.md](../plugin/policy/ambient.md), [enforcement.md](./enforcement.md) |
-| Antigravity (`plugin-agy`) | Listed skills in session | Isolate every cross-family PDD adversary in a `branch` workspace (`Workspace: branch` on `invoke_subagent` when the required family is listed, or `workspace: "branch"` via `pilotfish-swarm` when not), discarding the branch without merging after collecting the verdict (or pausing if branch isolation is unavailable), while keeping star topology, leaf boundaries, and frontier/effort floors | [AGENTS.md](../plugin-agy/rules/AGENTS.md), [SKILL.md](../plugin-agy/skills/pilotfish-swarm/SKILL.md), [agy-parity.md](./agy-parity.md) |
-| pi (`plugin-pi`) | Listed skills in session | Per-call `model` selection within `modelScope` for PDD adversaries while keeping leaf and approval gates | [POLICY.md](../plugin-pi/rules/POLICY.md), [pi-parity.md](../plugin-pi/docs/pi-parity.md) |
+| Claude Code (template + Plugin) | Listed skills in session (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`) | Cross-model adversary sessions / tools per `pdd-kit` in a disposable worktree/copy of the complete current candidate (discarded unmerged after collecting the verdict; pause if unavailable), without overriding pilotfish named-role routing outside PDD | [claude-md.orchestration.md](../templates/claude-md.orchestration.md), [ambient.md](../plugin/policy/ambient.md), [enforcement.md](./enforcement.md) |
+| Antigravity (`plugin-agy`) | Listed skills in session | Isolate every cross-family PDD adversary in a `branch` workspace carrying the complete current candidate including uncommitted/untracked PDD artifacts (`Workspace: branch` on `invoke_subagent` when a qualifying single-frontier model at `Medium`+ effort of the required family is listed, or `workspace: "branch"` via `pilotfish-swarm` otherwise), discarding the branch without merging after collecting the verdict (or pausing if complete isolated containment is unavailable), while keeping star topology, leaf boundaries, and frontier/effort floors | [AGENTS.md](../plugin-agy/rules/AGENTS.md), [SKILL.md](../plugin-agy/skills/pilotfish-swarm/SKILL.md), [agy-parity.md](./agy-parity.md) |
+| pi (`plugin-pi`) | Listed skills in session | Per-call `model` selection within `modelScope` in a disposable copy of the complete current candidate (discarded unmerged after collecting the verdict; pause if unavailable), while keeping leaf and approval gates | [POLICY.md](../plugin-pi/rules/POLICY.md), [pi-parity.md](../plugin-pi/docs/pi-parity.md) |
 
 ---
 
@@ -126,31 +126,15 @@ The standalone convergence rules (stateful/protocol/script/migration Plan comple
 
 ### Per-platform `pdd-kit` setup
 
-| Platform | How to attach `pdd-kit` alongside pilotfish | Cross-family adversary setup |
+Follow the upstream [Install PDD Kit](https://github.com/githubnext/pdd-kit/blob/main/docs/getting-started/installation.md) guide to inspect and verify the release before running it with your platform's flags:
+
+| Platform | Upstream installer flags / skill placement | Cross-family adversary setup |
 |---|---|---|
-| Claude Code | Run the upstream `pdd-kit` installer with `--agents claude` (preview with `--dry-run` first) | Configure cross-model review per `pdd-kit` docs |
-| pi (`plugin-pi`) | Run the upstream `pdd-kit` installer with `--agents pi` (preview with `--dry-run` first) | Allow two non-Main model families in `subagents.modelScope` |
-| Antigravity (`plugin-agy`) | `agy` is not yet in `pdd-kit`'s `--agents` list: install the CLI with `--minimal`, then place `pdd-kit`'s skills (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`, and needed backend skills) in `.agents/skills/` (per-repo) or `~/.gemini/config/skills/` (global) | Use `pilotfish-swarm` (`swarm{action:"models", all:true}`) when a required adversary family is not in `invoke_subagent`'s live `Model` options, isolating adversaries in `workspace: "branch"` |
+| Claude Code | Preview with `--dry-run --agents claude` and install with `--agents claude` per upstream docs | Configure cross-model review per `pdd-kit` docs in a disposable worktree/copy of the current candidate |
+| pi (`plugin-pi`) | Preview with `--dry-run --agents pi` and install with `--agents pi` per upstream docs | Allow two non-Main model families in `subagents.modelScope`, running adversaries against a disposable copy of the current candidate |
+| Antigravity (`plugin-agy`) | `agy` is not yet in `pdd-kit`'s `--agents` list: preview with `--dry-run --minimal` and install the CLI with `--minimal`, then place `pdd-kit`'s skills (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`, and needed backend skills) in `.agents/skills/` (per-repo) or `~/.gemini/config/skills/` (global) | Use `invoke_subagent` (`Workspace: branch`) when a qualifying single-frontier model (`Medium`+ effort) of the required family is listed, or `pilotfish-swarm` (`workspace: "branch"`) otherwise, confirming uncommitted/untracked artifacts are included and discarding the branch unmerged |
 
-```bash
-# Download the upstream installer into a private temporary directory and inspect it first:
-tmp="$(mktemp -d)" && \
-curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh -o "$tmp/install.sh" && \
-less "$tmp/install.sh"
-
-# Option A: preview and install for Claude Code and pi using that exact reviewed file:
-bash "$tmp/install.sh" --dry-run --agents claude,pi && \
-bash "$tmp/install.sh" --agents claude,pi
-
-# Option B: preview and install CLI-only (--minimal) for agy using that exact reviewed file:
-bash "$tmp/install.sh" --dry-run --minimal && \
-bash "$tmp/install.sh" --minimal
-
-# Remove the private temporary directory afterward:
-rm -rf "$tmp"
-```
-
-> **Trust boundary:** `pdd-kit` is an external research prototype from Microsoft Research and GitHub Next. Review its release and run `--dry-run` before installing; pilotfish agents never download or install `pdd-kit` or proof backends on their own.
+> **Trust boundary:** `pdd-kit` is an external research prototype from Microsoft Research and GitHub Next. Follow upstream's verification instructions and inspect any downloaded release or script before executing it; pilotfish agents never download or install `pdd-kit` or proof backends on their own.
 
 ---
 

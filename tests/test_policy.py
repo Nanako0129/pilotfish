@@ -81,7 +81,9 @@ PDD_INSERTED_LINE = (
     b" read-only until user authorizes PDD spec authoring; authorized `pdd-plan`"
     b" spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only),"
     b" production bodies/proofs await approval. Cross-family PDD adversaries exempt"
-    b" named-role routing strictly for spec/proof attack, keeping leaf/approval gates."
+    b" named-role routing strictly for spec/proof attack, keeping leaf/approval gates"
+    b" and running in a disposable worktree/copy of current candidate (discarded"
+    b" unmerged; pause if unavailable)."
     b" Full `pdd-prove` (checker + mutation + both adversaries + `trust` receipt) covers"
     b" proven scope; `verifier` audits trusted assumptions, integration, out-of-spec"
     b" paths\xe2\x80\x94raw prover exit 0 never substitutes. Spec defects return to Plan;"
@@ -6789,7 +6791,7 @@ class PolicyContractTests(unittest.TestCase):
             "First `explore_then_plan` turn stays read-only until user authorizes PDD spec authoring",
             "authorized `pdd-plan` spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only)",
             "production bodies/proofs await approval",
-            "Cross-family PDD adversaries exempt named-role routing strictly for spec/proof attack, keeping leaf/approval gates",
+            "Cross-family PDD adversaries exempt named-role routing strictly for spec/proof attack, keeping leaf/approval gates and running in a disposable worktree/copy of current candidate (discarded unmerged; pause if unavailable)",
             "Full `pdd-prove` (checker + mutation + both adversaries + `trust` receipt) covers proven scope",
             "(except authorized `pdd-plan` planning writes; never production bodies/proofs)",
             "`verifier` audits trusted assumptions, integration, out-of-spec paths—raw prover exit 0 never substitutes",

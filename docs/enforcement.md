@@ -28,7 +28,7 @@ The last column is a candidate, not a plan: none of these mechanisms is built or
 | 11 | `e703296f` | Choose interaction shape first | Text | None |
 | 12 | `011eeb00` | The first `explore_then_plan` turn is read-only | Text | `PreToolUse` on `Write`/`Edit`/`NotebookEdit` in a turn the session marked read-only |
 | 13 | `e280ac38` | Invoke `baton-dispatch` before the dispatch choice on large or risky work | Text | None obvious |
-| 14 | `0345e4bd` | Optional `pdd-kit` composition: authorized spec authoring, cross-family adversaries, `pdd-prove` + `verifier` split, spec freeze | Text | None obvious |
+| 14 | `491e4c66` | Optional `pdd-kit` composition: authorized spec authoring, isolated cross-family adversaries, `pdd-prove` + `verifier` split, spec freeze | Text | None obvious |
 | 15 | `28bcfe16` | Risk triggers; the four Plan-review triggers | Text | None: classification is judgment |
 | 16 | `b551db5a` | Small, local, stable work without a risk trigger stays direct | Text | None |
 | 17 | `e6826de3` | Discovery gate: bounded read-only discovery roles | Tool list for the roles' read-only limit; text for the gate | None |

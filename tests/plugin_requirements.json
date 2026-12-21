@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source": {
     "path": "templates/claude-md.orchestration.md",
-    "sha256": "96e7915c351bceca42b6c0b08ee348fbb50108a3ce543ef389be28f7bfb8007a"
+    "sha256": "503d777f0521a030f5676413884fd96f8afd2d210666841dea5630a65a3d5cb9"
   },
   "requirements": [
     {
@@ -49,8 +49,8 @@
       "id": "PLUG-DISPATCH-PDD",
       "category": "dispatch",
       "source_line": 14,
-      "source_clause": "- Listed `pdd-kit` (`pdd-kit-manual`/`pdd-plan`/`pdd-prove`) + formal-verification request or critical state-machine/protocol/invariant/serialization core → compose; never search/install if absent. First `explore_then_plan` turn stays read-only until user authorizes PDD spec authoring; authorized `pdd-plan` spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only), production bodies/proofs await approval. Cross-family PDD adversaries exempt named-role routing strictly for spec/proof attack, keeping leaf/approval gates. Full `pdd-prove` (checker + mutation + both adversaries + `trust` receipt) covers proven scope; `verifier` audits trusted assumptions, integration, out-of-spec paths—raw prover exit 0 never substitutes. Spec defects return to Plan; never weaken approved specs.",
-      "ambient_line": "Listed pdd-kit(pdd-plan/pdd-prove)+formal request/critical state-machine/protocol/invariant/serialization core→compose;no search/install.1st explore_then_plan turn=read-only till PDD spec ok;pdd-plan specs/stubs/SPOTs/plans=planning(plan-only=docs),bodies/proofs await approval.Cross-family PDD adversaries exempt routing for spec/proof attack only(keep leaf/approval).Full pdd-prove(checker+mutation+2 adversaries+trust receipt)=proven scope;pilotfish:verifier audits trusted/integration/out-of-spec;raw prover exit 0≠substitute.Spec defects→Plan;no spec weakening.",
+      "source_clause": "- Listed `pdd-kit` (`pdd-kit-manual`/`pdd-plan`/`pdd-prove`) + formal-verification request or critical state-machine/protocol/invariant/serialization core → compose; never search/install if absent. First `explore_then_plan` turn stays read-only until user authorizes PDD spec authoring; authorized `pdd-plan` spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only), production bodies/proofs await approval. Cross-family PDD adversaries exempt named-role routing strictly for spec/proof attack, keeping leaf/approval gates and running in a disposable worktree/copy of current candidate (discarded unmerged; pause if unavailable). Full `pdd-prove` (checker + mutation + both adversaries + `trust` receipt) covers proven scope; `verifier` audits trusted assumptions, integration, out-of-spec paths—raw prover exit 0 never substitutes. Spec defects return to Plan; never weaken approved specs.",
+      "ambient_line": "Listed pdd-kit(pdd-plan/pdd-prove)+formal request/critical state-machine/protocol/invariant/serialization core→compose;no search/install.1st explore_then_plan turn=read-only till PDD spec ok;pdd-plan specs/stubs/SPOTs/plans=planning(plan-only=docs),bodies/proofs await approval.Cross-family PDD adversaries exempt routing for spec/proof attack only(keep leaf/approval;disposable worktree/copy of candidate,discard unmerged,else pause).Full pdd-prove(checker+mutation+2 adversaries+trust receipt)=proven scope;pilotfish:verifier audits trusted/integration/out-of-spec;raw prover exit 0≠substitute.Spec defects→Plan;no spec weakening.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -114,7 +114,7 @@
       "category": "dispatch",
       "source_line": 25,
       "source_clause": "- Before every Agent call, state phase and apply dispatch brake. Discovery needs stable research contract, never pre-decided outcome; writing needs stable approved execution contract. Block fan-out when evidence evolves, ownership overlaps, synthesis/verification owner is missing, or integration cost exceeds benefit.",
-      "ambient_line": "Pre-Agent:state phase/brake.Discovery=stable research contract;writing=approved contract.Block fan-out on evolving evidence,overlap,no synthesis/verification owner,excess integration cost.",
+      "ambient_line": "Pre-Agent:state phase/brake.Discovery=stable research contract;writing=approved contract.Block fan-out on evolving evidence,overlap,no synth/verify owner,high integration cost.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -154,7 +154,7 @@
       "category": "dispatch",
       "source_line": 30,
       "source_clause": "- Collect mechanical result before main edits; worker files remain worker-only until completion; never redo worker changes. Main retains per-item triage, exceptions, integration, acceptance.",
-      "ambient_line": "Collect mech result pre-main edits.Worker files stay worker-only till done;never redo.Main owns triage/exceptions/integration/acceptance.",
+      "ambient_line": "Collect mech result pre-main edits.Worker files stay worker-only till done;no redo.Main owns triage/exceptions/integration/acceptance.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -170,7 +170,7 @@
       "category": "dispatch",
       "source_line": 32,
       "source_clause": "- Outside mechanical shape, delegate only when lower cost/quota, preserved context, parallelism, isolated ownership, or fresh-context independence outweigh reconstruction, coordination, integration, verification cost. `executor` handles bounded judgment; `security-executor` approved security work; `mech-executor` fully specified repetition.",
-      "ambient_line": "Delegate iff cost/quota/context/parallelism/isolation/freshness beat recon/coord/integration/verification;match role.",
+      "ambient_line": "Delegate iff cost/quota/context/parallel/isolation/freshness beat recon/coord/integration/verify;match role.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -186,7 +186,7 @@
       "category": "dispatch",
       "source_line": 34,
       "source_clause": "- Single unknown bug stays main-session work through root-cause discovery, trace-driven debugging, coupled state propagation, patch design, first minimal fix, live verification when one path owns them. Never build sequential `scout`→`executor` pipeline. Scout may answer bounded reusable side question that neither owns nor blocks diagnosis.",
-      "ambient_line": "Unknown bug stays main through root cause/trace/coupled state/patch/1st fix/live check;no pilotfish:scout→pilotfish:executor pipeline.pilotfish:scout side Qs cannot own/block diagnosis.",
+      "ambient_line": "Unknown bug stays main through root cause/trace/coupled state/patch/1st fix/live check;no pilotfish:scout→pilotfish:executor pipeline.pilotfish:scout side Qs can't own/block diag.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -194,7 +194,7 @@
       "category": "dispatch",
       "source_line": 35,
       "source_clause": "- Large cross-surface investigation may use bounded read-only discovery, followed by main Plan synthesis. Executor waits until root cause, scope, files, constraints, done criteria, approval are stable without rediscovery. Diagnosed review finding with known remedy is Execution work and may join independent same-shape findings.",
-      "ambient_line": "Large cross-surface recon:read-only discovery pre-Plan.pilotfish:executor waits for stable root cause/scope/files/constraints/done/approval;known-remedy findings join independent work.",
+      "ambient_line": "Large cross-surface recon:read-only discovery pre-Plan.pilotfish:executor waits for stable root cause/scope/files/constraints/done/approval;known-remedy findings join indep work.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -274,7 +274,7 @@
       "category": "recovery",
       "source_line": 45,
       "source_clause": "- Never claim blocker fixed without contrary evidence or successful recheck of original failure. Any required post-verdict change invalidates final-byte coverage; when claim-relevant, rerun primary acceptance plus one fresh verifier, otherwise pause. Retry `INCONCLUSIVE` once only after stated missing evidence, contract, prerequisite, or environment materially changes; otherwise pause affected slice. External PR review batch-dispositions every current-head finding; adjacent hardening after acceptance becomes follow-up unless P0/P1, security-relevant, or introduced P2 regression. Fixed blockers add regression tests covering valid + refuted paths.",
-      "ambient_line": "Fix needs contrary evidence/recheck;add valid+refuted regression tests.Claim-relevant Δ reruns primary acceptance+fresh pilotfish:verifier.Retry INCONCLUSIVE once after missing condition changes,else pause.Batch head PR findings;adjacent hardening follows unless P0/P1/security/introduced P2.",
+      "ambient_line": "Fix needs contrary evidence/recheck;add valid+refuted regression tests.Claim-relevant Δ reruns primary acceptance+fresh pilotfish:verifier.Retry INCONCLUSIVE once after missing cond changes,else pause.Batch head PR findings;adjacent hardening follows unless P0/P1/security/intro P2.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -282,7 +282,7 @@
       "category": "verification",
       "source_line": 46,
       "source_clause": "- Scout findings are inputs, not verified outcomes: sanity-check or re-scout any decision resting on one scouted fact. Verifier gate covers executor work, never reconnaissance. Do not delegate immediate single-file reads, final decisions, coupled one-path investigation, Plan synthesis, integration judgment, or anything user asked main session to judge personally.",
-      "ambient_line": "pilotfish:scout=input;check decisions on 1 fact.pilotfish:verifier covers exec,not recon.No delegating 1-file reads/final decisions/coupled 1-path recon/Plan synthesis/integration judgment/user-reserved work.",
+      "ambient_line": "pilotfish:scout=input;check decisions on 1 fact.pilotfish:verifier covers exec,not recon.No delegating 1-file reads/final decisions/coupled 1-path recon/Plan synth/integration judgment/user-reserved work.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
