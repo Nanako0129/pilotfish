@@ -173,6 +173,18 @@ pilotfish_retained_file() {
   esac
 }
 
+# Physical path of directory $1, as realpath prints it. Under bash, pwd -P can keep a
+# leading // (cd -P //tmp prints //tmp); drop it only when the single-slash path is
+# the same directory, so a // path that names something else is kept. If the
+# directory can't be entered, print nothing and return non-zero.
+pilotfish_physical_dir() {
+  PHYS_DIR=$(cd -P -- "$1" && pwd -P) || return 1
+  case "$PHYS_DIR" in
+    //*) if [ "$PHYS_DIR" -ef "${PHYS_DIR#/}" ]; then PHYS_DIR=${PHYS_DIR#/}; fi ;;
+  esac
+  printf '%s\n' "$PHYS_DIR"
+}
+
 pilotfish_canonical_path() {
   CANON_CUR=$1
   CANON_HOPS=0
@@ -184,7 +196,7 @@ pilotfish_canonical_path() {
     fi
     CANON_DIR=${CANON_CUR%/*}
     CANON_DIR=${CANON_DIR:-/}
-    CANON_PHYS=$(cd -P -- "$CANON_DIR" && pwd -P)
+    CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR")
     CANON_LINK=$(readlink "$CANON_CUR")
     case "$CANON_LINK" in
       /*) CANON_CUR=$CANON_LINK ;;
@@ -193,7 +205,7 @@ pilotfish_canonical_path() {
   done
   CANON_DIR=${CANON_CUR%/*}
   CANON_DIR=${CANON_DIR:-/}
-  CANON_PHYS=$(cd -P -- "$CANON_DIR" && pwd -P)
+  CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR")
   if [ "$CANON_PHYS" = "/" ]; then
     printf '/%s\n' "${CANON_CUR##*/}"
   else

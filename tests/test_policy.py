@@ -5565,7 +5565,7 @@ class PolicyContractTests(unittest.TestCase):
                 fake_date.chmod(0o755)
 
             def run(
-                config: Path, stamp: str, approved: str | None = None
+                config: Path, stamp: str, approved: str | None = None, shell: str = "/bin/sh"
             ) -> tuple[subprocess.CompletedProcess[bytes], Path]:
                 root = config.parent
                 fake_bin = root / "fake-bin"
@@ -5584,7 +5584,7 @@ class PolicyContractTests(unittest.TestCase):
                     env["PILOTFISH_APPROVED_SETTINGS_TARGET"] = approved
                 completed = subprocess.run(
                     [
-                        "/bin/sh",
+                        shell,
                         "-c",
                         script
                         + "\nprintf '%s\\n' mutated > \"$PILOTFISH_MUTATION_SENTINEL\"\n",
@@ -6248,6 +6248,99 @@ class PolicyContractTests(unittest.TestCase):
                 self.assertEqual(backup.read_bytes(), target_bytes)
                 self.assertTrue(link_path.is_symlink())
                 self.assertEqual(os.readlink(link_path), "../dotfiles/settings.json")
+
+            # #127: under bash, `cd -P //x && pwd -P` keeps the leading //, but realpath
+            # (and dash) print /x. A CLAUDE_CONFIG_DIR given with // and a relative
+            # settings.json link must still match the realpath-style approved target.
+            for shell in ("/bin/sh", "/bin/bash"):
+                for prefix in ("single", "double"):
+                    with self.subTest(
+                        case="leading // in CLAUDE_CONFIG_DIR matches the realpath target",
+                        shell=shell,
+                        prefix=prefix,
+                    ):
+                        if not os.path.exists(shell):
+                            self.skipTest(f"{shell} is not installed")
+                        name = f"double-slash-{Path(shell).name}-{prefix}"
+                        config, original = prepare(name, settings=False)
+                        dotfiles = config.parent / "dot" / "files"
+                        dotfiles.mkdir(parents=True)
+                        target = dotfiles / "settings.json"
+                        target_bytes = b'{"model":"opus"}\n'
+                        target.write_bytes(target_bytes)
+                        link_path = config / "settings.json"
+                        link_path.symlink_to("../dot/files/settings.json")
+                        # Python's realpath keeps a leading //, so compute it from the
+                        # single-slash path, as POSIX realpath prints it.
+                        approved = os.path.realpath(str(target))
+                        self.assertFalse(approved.startswith("//"))
+                        given = config if prefix == "single" else Path("/" + str(config))
+                        if prefix == "double":
+                            self.assertTrue(str(given).startswith("//"))
+                            self.assertFalse(str(given).startswith("///"))
+                        accepted, sentinel = run(given, first_stamp, approved, shell=shell)
+                        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                        self.assertTrue(sentinel.exists())
+                        backup = config / "pilotfish-backups" / f"settings.json.pilotfish-{first_stamp}"
+                        self.assertTrue(backup.is_file())
+                        self.assertFalse(backup.is_symlink())
+                        self.assertEqual(backup.read_bytes(), target_bytes)
+                        self.assertTrue(link_path.is_symlink())
+                        self.assertEqual(os.readlink(link_path), "../dot/files/settings.json")
+                        for relative, content in original.items():
+                            self.assertEqual((config / relative).read_bytes(), content)
+
+            physical_dir = re.search(
+                r"^pilotfish_physical_dir\(\) \{\n.*?^\}\n", script, re.MULTILINE | re.DOTALL
+            )
+            for shell in ("/bin/sh", "/bin/bash"):
+                with self.subTest(case="pilotfish_physical_dir drops a redundant leading //", shell=shell):
+                    if not os.path.exists(shell):
+                        self.skipTest(f"{shell} is not installed")
+                    self.assertIsNotNone(physical_dir)
+                    assert physical_dir is not None
+                    harness = (
+                        "set -eu\n"
+                        + physical_dir.group(0)
+                        + 'if OUT=$(pilotfish_physical_dir "$1"); then\n'
+                        + "  printf 'ok[%s]' \"$OUT\"\n"
+                        + "else\n"
+                        + "  printf 'failed[%s]' \"$OUT\"\n"
+                        + "fi\n"
+                    )
+                    physical_base = os.path.realpath(base)
+                    missing = os.path.join(physical_base, "no-such-directory")
+                    for given, expected in (
+                        ("/" + physical_base, f"ok[{physical_base}]"),
+                        (physical_base, f"ok[{physical_base}]"),
+                        ("//", "ok[/]"),
+                        ("/" + missing, "failed[]"),
+                    ):
+                        completed = subprocess.run(
+                            [shell, "-c", harness, "physical-dir", given],
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            check=False,
+                        )
+                        self.assertEqual(completed.returncode, 0, completed.stderr)
+                        self.assertEqual(completed.stdout.decode(), expected, given)
+                    # A // path that is not the single-slash directory (as a UNC
+                    # //server/share would be) is kept. A stubbed pwd stands in for it.
+                    kept = subprocess.run(
+                        [
+                            shell,
+                            "-c",
+                            'STUB_PWD=$2\npwd() { printf \'%s\\n\' "$STUB_PWD"; }\n' + harness,
+                            "physical-dir",
+                            physical_base,
+                            "/" + missing,
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+                    self.assertEqual(kept.returncode, 0, kept.stderr)
+                    self.assertEqual(kept.stdout.decode(), f"ok[/{missing}]")
 
             for install_mode in ("fresh", "upgrade"):
                 for bad_kind in ("dangling", "directory", "unreadable"):
