@@ -6167,6 +6167,18 @@ class PolicyContractTests(unittest.TestCase):
                         "empty",
                         b"invalid retained absence marker",
                     ),
+                    (
+                        "malformed-active-absent",
+                        "settings.json.pilotfish-not-a-stamp.absent",
+                        "empty",
+                        b"invalid retained absence marker",
+                    ),
+                    (
+                        "malformed-restored-absent",
+                        "settings.json.pilotfish-restored-bad.absent",
+                        "empty",
+                        b"invalid retained absence marker",
+                    ),
                 ):
                     with self.subTest(
                         case="invalid absent marker fails closed in Step 3.1",
@@ -6332,6 +6344,62 @@ class PolicyContractTests(unittest.TestCase):
                     self.assertIn(b"CLAUDE_CONFIG_DIR must be absolute", completed.stderr)
                     self.assertEqual(sorted(p.name for p in workdir.iterdir()), before)
 
+            with self.subTest(case="PILOTFISH_APPROVED_SETTINGS_TARGET verifies canonical symlink target"):
+                config, _ = prepare("approved-target-check", settings=False)
+                dotfiles = config.parent / "dotfiles"
+                dotfiles.mkdir()
+                real_target = dotfiles / "settings.json"
+                real_target.write_bytes(b'{"model":"sonnet"}\n')
+                other_target = dotfiles / "other.json"
+                other_target.write_bytes(b'{"model":"haiku"}\n')
+                mid_link = config.parent / "mid-link.json"
+                mid_link.symlink_to("dotfiles/settings.json")
+                (config / "settings.json").symlink_to("../mid-link.json")
+                fake_bin = config.parent / "fake-bin"
+                write_fake_date(fake_bin, first_stamp)
+                real_canon = os.path.realpath(real_target)
+                other_canon = os.path.realpath(other_target)
+
+                def run_with_approved(approved: str) -> subprocess.CompletedProcess[bytes]:
+                    return subprocess.run(
+                        ["/bin/sh", "-c", script],
+                        cwd=config.parent,
+                        env={
+                            "CLAUDE_CONFIG_DIR": str(config),
+                            "HOME": str(config.parent / "home"),
+                            "PATH": f"{fake_bin}:/usr/bin:/bin",
+                            "PILOTFISH_APPROVED_SETTINGS_TARGET": approved,
+                        },
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+
+                # Non-absolute approved target stops before creating backups/agents.
+                rel_res = run_with_approved("dotfiles/settings.json")
+                self.assertNotEqual(rel_res.returncode, 0)
+                self.assertIn(b"PILOTFISH_APPROVED_SETTINGS_TARGET must be absolute", rel_res.stderr)
+                self.assertFalse((config / "pilotfish-backups").exists())
+
+                # Drifted target stops before creating backups/agents.
+                drift_res = run_with_approved(other_canon)
+                self.assertNotEqual(drift_res.returncode, 0)
+                self.assertIn(b"not approved target", drift_res.stderr)
+                self.assertFalse((config / "pilotfish-backups").exists())
+
+                # Exact canonical target succeeds and backs up target bytes.
+                ok_res = run_with_approved(real_canon)
+                self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+                backup = config / "pilotfish-backups" / f"settings.json.pilotfish-{first_stamp}"
+                self.assertEqual(backup.read_bytes(), b'{"model":"sonnet"}\n')
+
+                # Replaced by regular file while approved target is set fails closed.
+                (config / "settings.json").unlink()
+                (config / "settings.json").write_bytes(b'{"model":"sonnet"}\n')
+                reg_res = run_with_approved(real_canon)
+                self.assertNotEqual(reg_res.returncode, 0)
+                self.assertIn(b"is no longer a symlink", reg_res.stderr)
+
             with self.subTest(case="temporary path collision"):
                 config, original = prepare("temp-collision")
                 temp = config / "pilotfish-backups" / f".pilotfish-settings-{first_stamp}.tmp"
@@ -6381,6 +6449,8 @@ class PolicyContractTests(unittest.TestCase):
 
             # Step 3.1 script & notes
             self.assertIn("CLAUDE_CONFIG_DIR must be absolute", script)
+            self.assertIn("PILOTFISH_APPROVED_SETTINGS_TARGET", installer)
+            self.assertIn("PILOTFISH_APPROVED_SETTINGS_TARGET", script)
             self.assertEqual(script.count("allow-symlink"), 3)  # case arm, post-publish guard, settings.json call
             self.assertIn("Never restore from a `settings.json.pilotfish-upgrade-*` backup", uninstall)
             self.assertIn("get confirmation", uninstall)
@@ -6402,6 +6472,8 @@ class PolicyContractTests(unittest.TestCase):
             self.assertIn("never rename or move a new regular file over `$CFG/settings.json`", step32)
             self.assertIn('`jq ... "$TARGET" > "$TARGET"`', step32)
             self.assertIn("`jq empty`", step32)
+            self.assertIn("If the in-place copy fails, keep the temporary file and stop", step32)
+            self.assertIn("ask the user before removing a partial file", step32)
 
             # Step 4 verify rules
             self.assertIn("Step-2-approved canonical symlink target", step4)
@@ -6413,6 +6485,7 @@ class PolicyContractTests(unittest.TestCase):
             self.assertIn("share the oldest timestamp", uninstall)
             self.assertIn("not valid JSON", uninstall)
             self.assertIn("disclose both `$CFG/settings.json` and its canonical resolved target path", uninstall)
+            self.assertIn("If an in-place copy fails, keep the temporary file and stop", uninstall)
             self.assertIn("settings.json.pilotfish-restored-<stamp>.absent", uninstall)
 
     def test_uninstall_marks_used_baselines_so_reinstall_saves_a_new_one(self) -> None:
@@ -6674,6 +6747,12 @@ class PolicyContractTests(unittest.TestCase):
                     b"baseline absence marker must be empty",
                 ),
                 (
+                    "malformed-absent-name",
+                    "settings.json.pilotfish-not-a-stamp.absent",
+                    "empty",
+                    b"invalid baseline absence marker",
+                ),
+                (
                     "symlink-absent",
                     f"settings.json.pilotfish-{second_stamp}.absent",
                     "symlink",
@@ -6722,6 +6801,8 @@ class PolicyContractTests(unittest.TestCase):
                     bad_path = config / "backups" / bad_name
                     if kind == "non-empty":
                         bad_path.write_bytes(b"corrupt\n")
+                    elif kind == "empty":
+                        bad_path.write_bytes(b"")
                     elif kind == "symlink":
                         empty_target = config.parent / "target-file"
                         empty_target.write_bytes(b"")
