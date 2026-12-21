@@ -204,16 +204,16 @@ pilotfish_check_approved_settings_target() {
   if [ -n "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
     case "$PILOTFISH_APPROVED_SETTINGS_TARGET" in
       /*) ;;
-      *) echo "Stop: PILOTFISH_APPROVED_SETTINGS_TARGET must be absolute." >&2; exit 1 ;;
+      *) echo "Stop: PILOTFISH_APPROVED_SETTINGS_TARGET must be absolute." >&2; return 1 ;;
     esac
     if [ ! -L "$CFG/settings.json" ]; then
       echo "Stop: settings.json is no longer a symlink to $PILOTFISH_APPROVED_SETTINGS_TARGET." >&2
-      exit 1
+      return 1
     fi
     ACTUAL_SETTINGS_TARGET=$(pilotfish_canonical_path "$CFG/settings.json")
     if [ "$ACTUAL_SETTINGS_TARGET" != "$PILOTFISH_APPROVED_SETTINGS_TARGET" ]; then
       echo "Stop: settings.json resolves to $ACTUAL_SETTINGS_TARGET, not approved target $PILOTFISH_APPROVED_SETTINGS_TARGET." >&2
-      exit 1
+      return 1
     fi
   fi
 }
@@ -240,7 +240,9 @@ if { [ -e "$CFG/settings.json" ] || [ -L "$CFG/settings.json" ]; } && \
   echo "Stop: settings.json must be a readable regular file (or a symlink to one)." >&2
   exit 1
 fi
-pilotfish_check_approved_settings_target
+if ! pilotfish_check_approved_settings_target; then
+  exit 1
+fi
 
 # Backups already in $CFG/pilotfish-backups/: check them all before anything is copied.
 for RETAINED_BACKUP in "$BACKUPS"/settings.json.pilotfish-* \
@@ -335,9 +337,23 @@ if [ "$SETTINGS_BACKUP_EXISTS" -eq 0 ]; then
       SETTINGS_BACKUP="$BACKUPS/settings.json.pilotfish-$STAMP"
     fi
     SETTINGS_BACKUP_TEMP="$BACKUPS/.pilotfish-settings-$STAMP.tmp"
-    pilotfish_check_approved_settings_target
+    SETTINGS_BACKUP_SOURCE="$CFG/settings.json"
+    SETTINGS_BACKUP_MODE=allow-symlink
+    if [ -n "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
+      if ! pilotfish_check_approved_settings_target; then
+        exit 1
+      fi
+      SETTINGS_BACKUP_SOURCE="$PILOTFISH_APPROVED_SETTINGS_TARGET"
+      SETTINGS_BACKUP_MODE=strict
+    fi
     pilotfish_backup_file \
-      "$CFG/settings.json" "$SETTINGS_BACKUP" "$SETTINGS_BACKUP_TEMP" settings.json allow-symlink
+      "$SETTINGS_BACKUP_SOURCE" "$SETTINGS_BACKUP" "$SETTINGS_BACKUP_TEMP" settings.json "$SETTINGS_BACKUP_MODE"
+    if [ -n "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
+      if ! pilotfish_check_approved_settings_target; then
+        rm -f "$SETTINGS_BACKUP"
+        exit 1
+      fi
+    fi
   elif [ "$PILOTFISH_INSTALLED" -eq 0 ]; then
     ABSENT_MARKER="$BACKUPS/settings.json.pilotfish-$STAMP.absent"
     ABSENT_TEMP="$BACKUPS/.pilotfish-settings-absent-$STAMP.tmp"
@@ -413,7 +429,7 @@ Never rewrite the whole file; edit only these keys and preserve everything else:
 | `fallbackModel` | If absent → add `["sonnet"]` (handles primary-model overload/unavailability). If present → leave it and note it in the summary. |
 | `availableModels` | **Only if the key already exists** (it is an allowlist): ensure it contains `"opus"`, `"fable"`, `"sonnet"`, `"haiku"`, and the chosen main-model value — append whatever is missing. This keeps the documented `/model fable` opt-in reachable. If the key is absent → do not add it (absent = unrestricted, which is fine). |
 
-If `$CFG/settings.json` is a symlink, re-verify immediately before editing that `$CFG/settings.json` is still a symlink resolving to the exact canonical target approved in Step 2 and that the resolved target is a writable regular file (`[ -f "$CANONICAL_TARGET" ] && [ -w "$CANONICAL_TARGET" ]`); stop if the target has drifted or is read-only. If the target's contents changed since Step 1, re-read and re-merge rather than overwriting external edits. Preserve the symlink and edit the resolved canonical target in place — never rename or move a new regular file over `$CFG/settings.json` (which would replace the symlink and break dotfiles/Stow links), and never redirect `jq` output directly onto the same file (`jq ... "$TARGET" > "$TARGET"` truncates it before reading). If you use `jq`, write to a temporary file outside any external repo (for example via `mktemp`), validate the temporary file with `jq empty`, copy its bytes into the resolved target in place, and remove the temporary file only after the copy succeeds so no stray files remain. If the in-place copy fails, keep the temporary file and stop: retry the copy from that temporary file or restore the target from the Step 3.1 settings backup (if Step 3.1 recorded an `.absent` marker because `settings.json` did not exist before install, ask the user before removing a partial file), keeping the symlink intact and validating with `jq empty "$CFG/settings.json"` before continuing.
+If `$CFG/settings.json` is a symlink, re-verify immediately before editing that `$CFG/settings.json` is still a symlink resolving to the exact canonical target approved in Step 2 and that the resolved target is a writable regular file (`[ -f "$CANONICAL_TARGET" ] && [ -w "$CANONICAL_TARGET" ]`); stop if the target has drifted or is read-only. If the target's contents changed since Step 1, re-read and re-merge rather than overwriting external edits. Preserve the symlink and edit the resolved canonical target in place — never rename or move a new regular file over `$CFG/settings.json` (which would replace the symlink and break dotfiles/Stow links), and never redirect `jq` output directly onto the same file (`jq ... "$TARGET" > "$TARGET"` truncates it before reading). If you use `jq`, first take a verified immediate pre-edit snapshot of the resolved target in a temporary file outside any external repo (for example via `mktemp`, verified with `cmp -s`), write the merged JSON to a second temporary file outside any external repo, validate it with `jq empty`, copy its bytes into the resolved target in place, and remove both temporary files only after the copy and `jq empty "$CFG/settings.json"` succeed so no stray files remain. If the in-place copy fails, keep both temporary files and stop: retry the copy from the validated temporary file or restore the target from that verified immediate pre-edit snapshot — never overwrite the whole target with a historical Step 3.1 baseline (which may omit later user edits; keep the baseline solely as evidence for restoring `model`). If the file did not exist before Step 3.2 (fresh install with an `.absent` marker), ask the user before removing a partial file. In all cases, keep the symlink intact and validate with `jq empty "$CFG/settings.json"` before continuing.
 
 Validate afterwards: `jq empty "$CFG/settings.json"`.
 
@@ -463,7 +479,7 @@ On request, reverse the three targets:
 
 1. Delete the eight files from `$CFG/agents/` (only ones whose content matches pilotfish templates — show a diff first if they were customized).
 2. Remove the block from `<!-- pilotfish:begin -->` through `<!-- pilotfish:end -->` (inclusive) in `$CFG/CLAUDE.md`; delete the file only if that leaves it empty and the user confirms.
-3. In `$CFG/settings.json`: restore `model` from the **oldest** active baseline settings backup — either `settings.json.pilotfish-<YYYYMMDD-HHMMSS>` or `settings.json.pilotfish-<YYYYMMDD-HHMMSS>.absent` — in `$CFG/pilotfish-backups/`. For an install made before backups moved there, also look in `$CFG/backups/`. Never restore from a `settings.json.pilotfish-upgrade-*` backup: it was made from a settings file pilotfish had already changed. Never restore from a `settings.json.pilotfish-restored-*` backup: an earlier Uninstall already used it, and the settings may have changed since. Before trusting any chosen baseline, verify it is a readable regular non-symlink file; if it is a `settings.json.pilotfish-<YYYYMMDD-HHMMSS>.absent` sentinel, verify it is empty (`0` bytes) and stop if it is non-empty, unreadable, or a symlink. If both a regular baseline and an `.absent` sentinel share the oldest timestamp, or if the oldest regular baseline is not valid JSON, **stop and ask the user** rather than guessing. When the oldest active baseline is a valid `.absent` sentinel, show its path to the user as evidence that `$CFG/settings.json` did not exist before install (no `model` key), get confirmation, and **remove** the `model` key. For a regular baseline, show the user the backup's path and its `model` value and get confirmation before restoring, because a backup made by an older install during an upgrade can hold pilotfish's own value and cannot be told apart by its name; if the baseline backup has no `model` key, **remove** the `model` key instead of leaving the pilotfish value. If no baseline backup exists (including older installs that never wrote `.absent`), the pre-install value is unknown, not necessarily absent: say so, show the current `model` value, and ask whether to remove `model` or keep it. If the user declines the restore, ask the same question. If `$CFG/settings.json` is a symlink, disclose both `$CFG/settings.json` and its canonical resolved target path (explicitly noting when the target lies outside `$CFG`; if another `$CFG` profile shares that external target, confirm before changing `model`), re-verify target identity and writability before writing, preserve the symlink, and update the resolved canonical target in place using the same safe write rules as Step 3.2 (never replace the symlink and never truncate in place via `jq ... "$TARGET" > "$TARGET"`). If an in-place copy fails, keep the temporary file and stop: retry the copy from that temporary file or restore from the backup (if the baseline is an `.absent` marker, ask the user before removing a partial file), keeping the symlink intact and validating with `jq empty "$CFG/settings.json"` before continuing. Remove `fallbackModel` if the user doesn't want it. Leave `availableModels` additions in place unless asked — they are harmless.
+3. In `$CFG/settings.json`: restore `model` from the **oldest** active baseline settings backup — either `settings.json.pilotfish-<YYYYMMDD-HHMMSS>` or `settings.json.pilotfish-<YYYYMMDD-HHMMSS>.absent` — in `$CFG/pilotfish-backups/`. For an install made before backups moved there, also look in `$CFG/backups/`. Never restore from a `settings.json.pilotfish-upgrade-*` backup: it was made from a settings file pilotfish had already changed. Never restore from a `settings.json.pilotfish-restored-*` backup: an earlier Uninstall already used it, and the settings may have changed since. Before trusting any chosen baseline, verify it is a readable regular non-symlink file; if it is a `settings.json.pilotfish-<YYYYMMDD-HHMMSS>.absent` sentinel, verify it is empty (`0` bytes) and stop if it is non-empty, unreadable, or a symlink. If both a regular baseline and an `.absent` sentinel share the oldest timestamp, or if the oldest regular baseline is not valid JSON, **stop and ask the user** rather than guessing. When the oldest active baseline is a valid `.absent` sentinel, show its path to the user as evidence that `$CFG/settings.json` did not exist before install (no `model` key), get confirmation, and **remove** the `model` key. For a regular baseline, show the user the backup's path and its `model` value and get confirmation before restoring, because a backup made by an older install during an upgrade can hold pilotfish's own value and cannot be told apart by its name; if the baseline backup has no `model` key, **remove** the `model` key instead of leaving the pilotfish value. If no baseline backup exists (including older installs that never wrote `.absent`), the pre-install value is unknown, not necessarily absent: say so, show the current `model` value, and ask whether to remove `model` or keep it. If the user declines the restore, ask the same question. If `$CFG/settings.json` is a symlink, disclose both `$CFG/settings.json` and its canonical resolved target path (explicitly noting when the target lies outside `$CFG`; if another `$CFG` profile shares that external target, confirm before changing `model`), re-verify target identity and writability before writing, preserve the symlink, and update the resolved canonical target in place using the same safe write rules as Step 3.2 (take a verified immediate pre-edit snapshot outside any external repo before writing; never replace the symlink and never truncate in place via `jq ... "$TARGET" > "$TARGET"`). If an in-place copy fails, keep both temporary files and stop: retry the copy from the validated temporary file or restore the target from that verified immediate pre-edit snapshot — never overwrite the whole target with the historical baseline (keep the baseline solely as evidence for restoring `model`), keeping the symlink intact and validating with `jq empty "$CFG/settings.json"` before continuing. Remove `fallbackModel` if the user doesn't want it. Leave `availableModels` additions in place unless asked — they are harmless.
 4. After step 3, whatever the user chose there, run this block. It renames every active baseline settings backup in both folders to `settings.json.pilotfish-restored-<stamp>` (and every active `settings.json.pilotfish-<stamp>.absent` marker to `settings.json.pilotfish-restored-<stamp>.absent`), so that a later install saves a new baseline instead of reusing this one. It deletes nothing. If `CLAUDE_CONFIG_DIR` is not absolute, if any active baseline or `.absent` marker is invalid (symlink, unreadable, non-regular, malformed `.absent` name, or non-empty `.absent`), or if a target name already exists, it stops before renaming anything; show the user the message.
 
 ```bash

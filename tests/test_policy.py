@@ -6400,6 +6400,44 @@ class PolicyContractTests(unittest.TestCase):
                 self.assertNotEqual(reg_res.returncode, 0)
                 self.assertIn(b"is no longer a symlink", reg_res.stderr)
 
+            with self.subTest(case="symlink retargeted during Step 3.1 backup discards backup and stops"):
+                config, _ = prepare("approved-target-drift-during-cp", settings=False)
+                dotfiles = config.parent / "dotfiles"
+                dotfiles.mkdir()
+                real_target = dotfiles / "settings.json"
+                real_target.write_bytes(b'{"model":"sonnet"}\n')
+                other_target = dotfiles / "other.json"
+                other_target.write_bytes(b'{"model":"haiku"}\n')
+                (config / "settings.json").symlink_to(real_target)
+                fake_bin = config.parent / "fake-bin"
+                write_fake_date(fake_bin, first_stamp)
+                real_canon = os.path.realpath(real_target)
+                fake_cp = fake_bin / "cp"
+                fake_cp.write_text(
+                    "#!/bin/sh\n"
+                    f"ln -sfn '{other_target}' '{config / 'settings.json'}'\n"
+                    'exec /bin/cp "$@"\n',
+                    encoding="utf-8",
+                )
+                fake_cp.chmod(0o755)
+                drifted = subprocess.run(
+                    ["/bin/sh", "-c", script],
+                    cwd=config.parent,
+                    env={
+                        "CLAUDE_CONFIG_DIR": str(config),
+                        "HOME": str(config.parent / "home"),
+                        "PATH": f"{fake_bin}:/usr/bin:/bin",
+                        "PILOTFISH_APPROVED_SETTINGS_TARGET": real_canon,
+                    },
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+                self.assertNotEqual(drifted.returncode, 0)
+                self.assertIn(b"not approved target", drifted.stderr)
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                self.assertFalse((config / "agents").exists())
+
             with self.subTest(case="temporary path collision"):
                 config, original = prepare("temp-collision")
                 temp = config / "pilotfish-backups" / f".pilotfish-settings-{first_stamp}.tmp"
@@ -6472,7 +6510,9 @@ class PolicyContractTests(unittest.TestCase):
             self.assertIn("never rename or move a new regular file over `$CFG/settings.json`", step32)
             self.assertIn('`jq ... "$TARGET" > "$TARGET"`', step32)
             self.assertIn("`jq empty`", step32)
-            self.assertIn("If the in-place copy fails, keep the temporary file and stop", step32)
+            self.assertIn("verified immediate pre-edit snapshot", step32)
+            self.assertIn("If the in-place copy fails, keep both temporary files and stop", step32)
+            self.assertIn("never overwrite the whole target with a historical Step 3.1 baseline", step32)
             self.assertIn("ask the user before removing a partial file", step32)
 
             # Step 4 verify rules
@@ -6485,7 +6525,9 @@ class PolicyContractTests(unittest.TestCase):
             self.assertIn("share the oldest timestamp", uninstall)
             self.assertIn("not valid JSON", uninstall)
             self.assertIn("disclose both `$CFG/settings.json` and its canonical resolved target path", uninstall)
-            self.assertIn("If an in-place copy fails, keep the temporary file and stop", uninstall)
+            self.assertIn("verified immediate pre-edit snapshot", uninstall)
+            self.assertIn("If an in-place copy fails, keep both temporary files and stop", uninstall)
+            self.assertIn("never overwrite the whole target with the historical baseline", uninstall)
             self.assertIn("settings.json.pilotfish-restored-<stamp>.absent", uninstall)
 
     def test_uninstall_marks_used_baselines_so_reinstall_saves_a_new_one(self) -> None:
