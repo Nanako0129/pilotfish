@@ -108,7 +108,7 @@ These three disciplines apply in pilotfish whether or not `pdd-kit` is installed
 | Platform | How PDD skills are discovered | How cross-family PDD adversaries run | Policy & parity files |
 |---|---|---|---|
 | Claude Code (template + Plugin) | Listed skills in session (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`) | Cross-model adversary sessions / tools per `pdd-kit` without overriding pilotfish named-role routing outside PDD | [claude-md.orchestration.md](../templates/claude-md.orchestration.md), [ambient.md](../plugin/policy/ambient.md), [enforcement.md](./enforcement.md) |
-| Antigravity (`plugin-agy`) | Listed skills in session | Use `pilotfish-swarm` when a required adversary model family is not in `invoke_subagent`'s live `Model` options, isolating pre-approval adversaries in `workspace: "branch"` (discarded via `kill` without merging) while keeping star topology, leaf boundaries, and frontier/effort floors | [AGENTS.md](../plugin-agy/rules/AGENTS.md), [SKILL.md](../plugin-agy/skills/pilotfish-swarm/SKILL.md), [agy-parity.md](./agy-parity.md) |
+| Antigravity (`plugin-agy`) | Listed skills in session | Isolate every cross-family PDD adversary in a `branch` workspace (`Workspace: branch` on `invoke_subagent` when the required family is listed, or `workspace: "branch"` via `pilotfish-swarm` when not), discarding the branch without merging after collecting the verdict (or pausing if branch isolation is unavailable), while keeping star topology, leaf boundaries, and frontier/effort floors | [AGENTS.md](../plugin-agy/rules/AGENTS.md), [SKILL.md](../plugin-agy/skills/pilotfish-swarm/SKILL.md), [agy-parity.md](./agy-parity.md) |
 | pi (`plugin-pi`) | Listed skills in session | Per-call `model` selection within `modelScope` for PDD adversaries while keeping leaf and approval gates | [POLICY.md](../plugin-pi/rules/POLICY.md), [pi-parity.md](../plugin-pi/docs/pi-parity.md) |
 
 ---
@@ -133,17 +133,21 @@ The standalone convergence rules (stateful/protocol/script/migration Plan comple
 | Antigravity (`plugin-agy`) | `agy` is not yet in `pdd-kit`'s `--agents` list: install the CLI with `--minimal`, then place `pdd-kit`'s skills (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`, and needed backend skills) in `.agents/skills/` (per-repo) or `~/.gemini/config/skills/` (global) | Use `pilotfish-swarm` (`swarm{action:"models", all:true}`) when a required adversary family is not in `invoke_subagent`'s live `Model` options, isolating adversaries in `workspace: "branch"` |
 
 ```bash
-# Download the upstream installer once and inspect it before running anything:
-curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh -o /tmp/pdd-kit-install.sh
-less /tmp/pdd-kit-install.sh
+# Download the upstream installer into a private temporary directory and inspect it first:
+tmp="$(mktemp -d)" && \
+curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh -o "$tmp/install.sh" && \
+less "$tmp/install.sh"
 
 # Option A: preview and install for Claude Code and pi using that exact reviewed file:
-bash /tmp/pdd-kit-install.sh --dry-run --agents claude,pi
-bash /tmp/pdd-kit-install.sh --agents claude,pi
+bash "$tmp/install.sh" --dry-run --agents claude,pi && \
+bash "$tmp/install.sh" --agents claude,pi
 
 # Option B: preview and install CLI-only (--minimal) for agy using that exact reviewed file:
-bash /tmp/pdd-kit-install.sh --dry-run --minimal
-bash /tmp/pdd-kit-install.sh --minimal
+bash "$tmp/install.sh" --dry-run --minimal && \
+bash "$tmp/install.sh" --minimal
+
+# Remove the private temporary directory afterward:
+rm -rf "$tmp"
 ```
 
 > **Trust boundary:** `pdd-kit` is an external research prototype from Microsoft Research and GitHub Next. Review its release and run `--dry-run` before installing; pilotfish agents never download or install `pdd-kit` or proof backends on their own.
@@ -154,6 +158,6 @@ bash /tmp/pdd-kit-install.sh --minimal
 
 | Claim | Status | Evidence |
 |---|---|---|
-| Policy contract, density budget, enforcement keys, Plugin 9,000-char SessionStart cap, and three-platform parity | Verified offline | `python3 -m unittest discover -s tests -v`, `python3 tools/render_plugin_spike.py --check`, `agy plugin validate plugin-agy --strict` |
+| Policy contract, density budget, enforcement keys, Plugin 9,000-char SessionStart cap, and rule-key / quoted-phrase parity tables across the three platforms (shape and string checks only, not behavioral equivalence) | Verified offline | `python3 -m unittest discover -s tests -v`, `python3 tools/render_plugin_spike.py --check`, `agy plugin validate plugin-agy --strict` |
 | Focused live observations (disposable repos, 2026-12-21) | Observed (not a full Gate) | Claude Code `2.1.335` Plugin (`claude-opus-5-5`, USD 2.08 across 5 runs incl. one weekly-limit stop): (1) no-`pdd-kit` migration stayed read-only on Turn 1, did not search/install `pdd-kit`, drafted invariants/frame, atomic-write crash recovery, single source of truth, and assumptions, and dispatched `pilotfish:plan-verifier` (`effort: medium`); (2) with verbatim `githubnext/pdd-kit` skills in `.claude/skills/`, Turn 1 stayed read-only, called `Skill("pdd-plan")`, refused to install missing `pdd-kit` CLI, and stopped before writes, while Turn 2 (`plan only`) wrote only `plans/` and `research/` with zero edits to `lease.mjs`/`lease.test.mjs`; (3) `pilotfish:plan-verifier` (`effort: medium`) returned `REVISE` with 6 blockers catching duplicated rules, missing atomic-write/data rollback, missing invariants/frame, and validation contradictions. Antigravity `agy 1.6.1` (`.agents/plugins/pilotfish`, `gemini-4-neon-high`): (4a) `pilotfish-plan-verifier` (`Gemini Neon (High)`) returned `REVISE` with 7 blockers catching all four implanted migration spec gaps; (4b/4c) with verbatim `pdd-kit` skills in `.agents/skills/`, Turn 1 stayed read-only and refused to install missing tools or fake receipts (with the follow-up turn of that `4b` session explicitly naming `pilotfish-swarm` for cross-family PDD spec review), and an authorized `plan only` run in `/tmp` wrote only `plans/` and `research/` with zero production edits |
 | Full paid behavioral Gate, `plugin-pi` live run, and end-to-end `pdd-prove` with live dual cross-family adversaries | Not run | Recorded as `delta-ungated` in [results.json](../benchmarks/baton-compatibility/results.json); live `plugin-pi` runs, live `pdd-kit` CLI/prover execution, and live cross-family adversary sign-off have not been measured |
