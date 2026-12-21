@@ -50,7 +50,7 @@ SPOTs, plans/ & research/
 (plan.ready -> approved)"}
     PROVE["pdd-prove: production bodies,
 proofs, checker + mutation +
-2 cross-family adversaries + trust-gate"]
+2 cross-family adversaries + trust receipt"]
     VERIFY["pilotfish verifier:
 TRUSTED assumptions, host build,
 integration wiring, out-of-spec paths"]
@@ -84,10 +84,10 @@ The diagram separates planning-time contract authoring from post-approval implem
 |---|---|---|
 | Planning-phase writes vs approval gate | `pdd-plan` Step 3 writes contracts, signatures, stubs, SPOTs, `plans/<key>.md`, and `research/<key>.md` before `approved`, while pilotfish forbids source edits before approval | Keep the first `explore_then_plan` turn strictly `discovery_read_only`. Once the user explicitly authorizes PDD spec authoring (or directly invokes PDD), `pdd-plan` spec/stub/SPOT/plan/research writes count as planning work (`plan only` writes docs only). Production bodies and proofs still wait for `plan.ready` and explicit user approval |
 | Cross-family adversaries vs named-role routing | `pdd-plan` Step 5 and `pdd-prove` Step 3 require two independent adversaries on two different model families other than Main's, while pilotfish forbids ad-hoc model overrides on named roles | Permit cross-family adversary dispatches strictly for PDD spec review and proof attack, without relaxing leaf isolation, approval gates, or non-PDD role routing |
-| `pdd-prove` vs `verifier` deduplication | Re-auditing proven invariants in `verifier` duplicates effort, while trusting a raw prover exit 0 bypasses spec/adversary review | A complete `pdd-prove` pass (checker receipt + mutation check + both cross-family adversaries passing in the same round + `trust-gate` where applicable) covers formal-scope invariants for proven units. pilotfish `verifier` focuses on the unproven boundary: `// TRUSTED:` assumptions, host build/integration wiring, and out-of-spec behavior. A raw prover exit 0 alone never substitutes for `verifier` |
+| `pdd-prove` vs `verifier` deduplication | Re-auditing proven invariants in `verifier` duplicates effort, while trusting a raw prover exit 0 bypasses spec/adversary review | A complete `pdd-prove` pass (checker receipt + mutation check + both cross-family adversaries passing in the same round + `pdd-kit tool <backend> trust` receipt where applicable) covers formal-scope invariants for proven units. pilotfish `verifier` focuses on the unproven boundary: `// TRUSTED:` assumptions, host build/integration wiring, and out-of-spec behavior. A raw prover exit 0 alone never substitutes for `verifier` |
 | Spec Freeze vs iterative patching | Fixing a failing proof or review comment by weakening a contract masks real bugs and triggers review churn | Spec defects return to Plan (`pdd-plan` / a new readiness epoch); never weaken an approved spec or contract merely to make a check or proof pass |
 
-> **Important:** A raw proof checker exiting `0` without `pdd-prove`'s mutation check, same-round cross-family adversary sign-off, and `trust-gate` (when trusted code exists) is treated as intermediate build/test evidence only—never as a substitute for `verifier`.
+> **Important:** A raw proof checker exiting `0` without `pdd-prove`'s mutation check, same-round cross-family adversary sign-off, and current `trust` receipt (`pdd-kit tool <backend> trust`, when trusted code exists) is treated as intermediate build/test evidence only—never as a substitute for `verifier`.
 
 ---
 
@@ -133,14 +133,16 @@ The standalone convergence rules (stateful/protocol/script/migration Plan comple
 | Antigravity (`plugin-agy`) | `agy` is not yet in `pdd-kit`'s `--agents` list: install the CLI with `--minimal`, then place `pdd-kit`'s skills (`pdd-kit-manual`, `pdd-plan`, `pdd-prove`, `pdd-ship`, `specreview`, and needed backend skills) in `.agents/skills/` (per-repo) or `~/.gemini/config/skills/` (global) | Use `pilotfish-swarm` (`swarm{action:"models", all:true}`) when a required adversary family is not in `invoke_subagent`'s live `Model` options, isolating adversaries in `workspace: "branch"` |
 
 ```bash
-# Download the upstream installer once, inspect it, and reuse that exact reviewed file:
+# Download the upstream installer once and inspect it before running anything:
 curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh -o /tmp/pdd-kit-install.sh
 less /tmp/pdd-kit-install.sh
-bash /tmp/pdd-kit-install.sh --dry-run
 
-# After reviewing /tmp/pdd-kit-install.sh and the dry-run output, run that same file:
+# Option A: preview and install for Claude Code and pi using that exact reviewed file:
+bash /tmp/pdd-kit-install.sh --dry-run --agents claude,pi
 bash /tmp/pdd-kit-install.sh --agents claude,pi
-# Or CLI-only (--minimal) for agy:
+
+# Option B: preview and install CLI-only (--minimal) for agy using that exact reviewed file:
+bash /tmp/pdd-kit-install.sh --dry-run --minimal
 bash /tmp/pdd-kit-install.sh --minimal
 ```
 

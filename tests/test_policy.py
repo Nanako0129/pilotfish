@@ -82,7 +82,7 @@ PDD_INSERTED_LINE = (
     b" spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only),"
     b" production bodies/proofs await approval. Cross-family PDD adversaries exempt"
     b" named-role routing strictly for spec/proof attack, keeping leaf/approval gates."
-    b" Full `pdd-prove` (checker + mutation + both adversaries + `trust-gate`) covers"
+    b" Full `pdd-prove` (checker + mutation + both adversaries + `trust` receipt) covers"
     b" proven scope; `verifier` audits trusted assumptions, integration, out-of-spec"
     b" paths\xe2\x80\x94raw prover exit 0 never substitutes. Spec defects return to Plan;"
     b" never weaken approved specs."
@@ -94,6 +94,12 @@ PDD_CONVERGENCE_REPLACEMENTS = {
         b" Stateful/protocol/script/migration Plans also state invariants/frame (what"
         b" stays unchanged), failure/interruption recovery, single source of truth"
         b" (no duplicated rules), explicit trusted assumptions/out-of-scope.",
+    ),
+    18: (
+        b"No source edit or implementation brief before required approval; read-only",
+        b"No source edit or implementation brief before required approval (except"
+        b" authorized `pdd-plan` planning writes; never production bodies/proofs);"
+        b" read-only",
     ),
     44: (
         b"unless P0/P1, security-relevant, or introduced P2 regression.",
@@ -6784,7 +6790,8 @@ class PolicyContractTests(unittest.TestCase):
             "authorized `pdd-plan` spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only)",
             "production bodies/proofs await approval",
             "Cross-family PDD adversaries exempt named-role routing strictly for spec/proof attack, keeping leaf/approval gates",
-            "Full `pdd-prove` (checker + mutation + both adversaries + `trust-gate`) covers proven scope",
+            "Full `pdd-prove` (checker + mutation + both adversaries + `trust` receipt) covers proven scope",
+            "(except authorized `pdd-plan` planning writes; never production bodies/proofs)",
             "`verifier` audits trusted assumptions, integration, out-of-spec paths—raw prover exit 0 never substitutes",
             "Spec defects return to Plan; never weaken approved specs",
             "invariants/frame (what stays unchanged), failure/interruption recovery, single source of truth (no duplicated rules), explicit trusted assumptions/out-of-scope",

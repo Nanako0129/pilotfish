@@ -219,7 +219,11 @@ borrowing an unrelated `pilotfish-*` role file (never borrow
      `pilotfish-verifier`, `pilotfish-security-reviewer`): never reuse a warm
      worker for a new independent pass. `kill` the finished worker and `add` a
      fresh one with a new name (such as `verifier-2`) on the chosen model.
-4. **Clean closeout**: Land or merge any `branch` workspace changes
-   first, then call `swarm{action:"kill", name:"<worker>"}` for every finished
-   worker so no idle workers are left behind. Summarize the result and the
-   exact model ID(s) used for the user.
+4. **Clean closeout**: For approved writer workers in `branch` workspaces, land
+   or merge verified changes before calling
+   `swarm{action:"kill", name:"<worker>"}`. For read-only PDD cross-family
+   adversaries in `branch` workspaces, **never** merge or import any workspace
+   changes — discard the branch directly via
+   `swarm{action:"kill", name:"<worker>"}` once the verdict is collected. Call
+   `kill` for every finished worker so no idle workers are left behind, then
+   summarize the result and the exact model ID(s) used for the user.

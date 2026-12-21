@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source": {
     "path": "templates/claude-md.orchestration.md",
-    "sha256": "fb0397861c28d5dc9cedf1f18243df95a7f50342c082e0f5d58f3758c45cf725"
+    "sha256": "96e7915c351bceca42b6c0b08ee348fbb50108a3ce543ef389be28f7bfb8007a"
   },
   "requirements": [
     {
@@ -34,7 +34,7 @@
       "category": "approval",
       "source_line": 12,
       "source_clause": "  **`explore_then_plan` boundary:** its first turn is `discovery_read_only` despite imperative implementation wording. Inspect only; Write/Edit/NotebookEdit and mutating Bash are forbidden. Return assumptions and one reversible slice; label `next_gate: user_approval` only after every applicable readiness gate is `READY`, otherwise label the blocking or paused gate, then end the turn. Execution is unreachable until later explicit approval. Stop discovery when more evidence cannot change next gate.",
-      "ambient_line": "1st explore_then_plan turn=read-only:no Write/Edit/NotebookEdit/mutating Bash.Return assumptions+1 slice;next_gate:user_approval iff all gates READY,else blocker/pause;stop.Later approval unlocks exec;stop if evidence cannot alter gate.",
+      "ambient_line": "1st explore_then_plan turn=read-only:no Write/Edit/NotebookEdit/mutating Bash.Return assumptions+1 slice;next_gate:user_approval iff all gates READY,else blocker/pause;stop.Later approval unlocks exec;stop if evidence can't alter gate.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -49,8 +49,8 @@
       "id": "PLUG-DISPATCH-PDD",
       "category": "dispatch",
       "source_line": 14,
-      "source_clause": "- Listed `pdd-kit` (`pdd-kit-manual`/`pdd-plan`/`pdd-prove`) + formal-verification request or critical state-machine/protocol/invariant/serialization core → compose; never search/install if absent. First `explore_then_plan` turn stays read-only until user authorizes PDD spec authoring; authorized `pdd-plan` spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only), production bodies/proofs await approval. Cross-family PDD adversaries exempt named-role routing strictly for spec/proof attack, keeping leaf/approval gates. Full `pdd-prove` (checker + mutation + both adversaries + `trust-gate`) covers proven scope; `verifier` audits trusted assumptions, integration, out-of-spec paths—raw prover exit 0 never substitutes. Spec defects return to Plan; never weaken approved specs.",
-      "ambient_line": "Listed pdd-kit(pdd-plan/pdd-prove)+formal request/critical state-machine/protocol/invariant/serialization core→compose;no search/install.1st explore_then_plan turn=read-only till PDD spec ok;pdd-plan specs/stubs/SPOTs/plans=planning(plan-only=docs),bodies/proofs await approval.Cross-family PDD adversaries exempt routing for spec/proof attack only(keep leaf/approval).Full pdd-prove(checker+mutation+2 adversaries+trust-gate)=proven scope;pilotfish:verifier audits trusted/integration/out-of-spec;raw prover exit 0≠substitute.Spec defects→Plan;no spec weakening.",
+      "source_clause": "- Listed `pdd-kit` (`pdd-kit-manual`/`pdd-plan`/`pdd-prove`) + formal-verification request or critical state-machine/protocol/invariant/serialization core → compose; never search/install if absent. First `explore_then_plan` turn stays read-only until user authorizes PDD spec authoring; authorized `pdd-plan` spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only), production bodies/proofs await approval. Cross-family PDD adversaries exempt named-role routing strictly for spec/proof attack, keeping leaf/approval gates. Full `pdd-prove` (checker + mutation + both adversaries + `trust` receipt) covers proven scope; `verifier` audits trusted assumptions, integration, out-of-spec paths—raw prover exit 0 never substitutes. Spec defects return to Plan; never weaken approved specs.",
+      "ambient_line": "Listed pdd-kit(pdd-plan/pdd-prove)+formal request/critical state-machine/protocol/invariant/serialization core→compose;no search/install.1st explore_then_plan turn=read-only till PDD spec ok;pdd-plan specs/stubs/SPOTs/plans=planning(plan-only=docs),bodies/proofs await approval.Cross-family PDD adversaries exempt routing for spec/proof attack only(keep leaf/approval).Full pdd-prove(checker+mutation+2 adversaries+trust receipt)=proven scope;pilotfish:verifier audits trusted/integration/out-of-spec;raw prover exit 0≠substitute.Spec defects→Plan;no spec weakening.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -58,7 +58,7 @@
       "category": "severity",
       "source_line": 15,
       "source_clause": "- Risk precedes size. Independent-review triggers: explicit user request for independent review; security/trust; destructive/irreversible/external mutation; data/schema/serialization/migration; release; material cross-component acceptance. Plan-review subset: explicit request; destructive/irreversible/external mutation; data/schema/serialization/migration; release. File count, model concern, routine docs/UI, bounded fail-soft bug alone do not trigger.",
-      "ambient_line": "Risk 1st.Triggers:explicit review*;security/trust;destructive/irreversible/external mutation*;data/schema/serialization/migration*;release*;material cross-component acceptance.*=mandatory pre-approval pilotfish:plan-verifier.File count/model concern/routine docs-UI/fail-soft bug alone:no.",
+      "ambient_line": "Risk 1st.Triggers:explicit review*;security/trust;destructive/irreversible/external mutation*;data/schema/serialization/migration*;release*;material cross-component acceptance.*=mandatory pre-approval pilotfish:plan-verifier.File count/model concern/docs-UI/fail-soft bug alone:no.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -74,7 +74,7 @@
       "category": "dispatch",
       "source_line": 17,
       "source_clause": "- Discovery gate: stable question, scope, evidence format, stop; outcome/Plan may remain unknown. Eligible delegation: bounded read-only `scout`/`Explore` across disjoint evidence surfaces reducing Plan uncertainty.",
-      "ambient_line": "Discovery fixes Q/scope/evidence/stop;outcome/Plan may stay unknown.Delegate only disjoint bounded read-only work to pilotfish:scout.",
+      "ambient_line": "Discovery fixes Q/scope/evidence/stop;outcome/Plan may stay unknown.Delegate only disjoint bounded read-only work→pilotfish:scout.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -89,8 +89,8 @@
       "id": "PLUG-APPROVAL-GATE",
       "category": "approval",
       "source_line": 19,
-      "source_clause": "- Approval gate: large/architectural/risky/plan-first work presents Plan and waits for explicit approval. Broad initial request is not approval of unseen Plan. No source edit or implementation brief before required approval; read-only clarification remains allowed.",
-      "ambient_line": "Large/arch/risky/plan-first awaits explicit Plan approval.Broad request≠unseen-Plan approval;pre-approval allows read-only clarification,no source edit/impl brief.",
+      "source_clause": "- Approval gate: large/architectural/risky/plan-first work presents Plan and waits for explicit approval. Broad initial request is not approval of unseen Plan. No source edit or implementation brief before required approval (except authorized `pdd-plan` planning writes; never production bodies/proofs); read-only clarification remains allowed.",
+      "ambient_line": "Large/arch/risky/plan-first awaits Plan approval.Broad request≠unseen-Plan approval;pre-approval allows read-only clarification,no source edit/impl brief(except ok'd pdd-plan writes;no bodies/proofs).",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -122,7 +122,7 @@
       "category": "dispatch",
       "source_line": 26,
       "source_clause": "- Bounded task-local search stays main-session work by default, even cross-directory, when splitting duplicates startup/synthesis. Fan out only for genuinely independent substantial surfaces, overlapping latency, or independently gathered evidence/perspectives that materially reduce Plan uncertainty.",
-      "ambient_line": "Keep bounded local search in main if split duplicates startup/synthesis.Fan out only independent substantial surfaces/latency/evidence cutting Plan uncertainty.",
+      "ambient_line": "Keep bounded local search in main if split duplicates startup/synth.Fan out only independent substantial surfaces/latency/evidence cutting Plan uncertainty.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -162,7 +162,7 @@
       "category": "dispatch",
       "source_line": 31,
       "source_clause": "- Direct main execution of qualifying mechanical work requires prior concrete blocker: evolving/coupled evidence, ownership/integration conflict, worker unavailable, or non-positive net benefit.",
-      "ambient_line": "Main does qualifying mech only after naming evolving/coupled evidence,ownership/integration conflict,unavailable worker,or ≤0 net benefit.",
+      "ambient_line": "Main does qualifying mech only after naming evolving/coupled evidence,owner/integration conflict,unavailable worker,or ≤0 net benefit.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -178,7 +178,7 @@
       "category": "dispatch",
       "source_line": 33,
       "source_clause": "- Dispatch brakes judge one call at a time. Recurrence qualifies through stable one-shot brief, not numeric threshold; items must be independent and same shape. Main retains diagnosis, exceptions, integration, acceptance; never batch work coupled to evolving diagnosis.",
-      "ambient_line": "Judge each call.Recurrence needs stable 1-shot brief+independent same-shape items;main keeps diagnosis/exceptions/integration/acceptance.No batching evolving diagnosis.",
+      "ambient_line": "Judge each call.Recurrence needs stable 1-shot brief+independent same-shape items;main keeps diagnosis/exceptions/integration/acceptance.No batching evolving diag.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -218,7 +218,7 @@
       "category": "security",
       "source_line": 38,
       "source_clause": "- Any independent-review trigger makes that unit risky: post-implementation `verifier` is a mandatory Agent call; Plan-review units also require pre-approval `plan-verifier`, with no extra opt-in. Higher-priority prohibition → pause before edits, never direct fallback or waiver; unblock only by lifting the prohibition or narrowing away every trigger. Bounded fail-soft exception applies only without listed risk. After any required readiness, present Plan and end turn; implementation begins only after explicit approval in a later turn. Plan readiness judges proposed acceptance check.",
-      "ambient_line": "Each risk trigger mandates post-impl pilotfish:verifier,no opt-in.Higher-rule ban pauses pre-edit—no fallback/waiver—till lifted/risk removed.Present ready Plan/stop;later approval unlocks exec.",
+      "ambient_line": "Each risk trigger mandates post-impl pilotfish:verifier,no opt-in.Higher-rule ban pauses pre-edit—no fallback/waiver—till lifted/risk gone.Present ready Plan/stop;later approval unlocks exec.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -250,7 +250,7 @@
       "category": "recovery",
       "source_line": 42,
       "source_clause": "- Per readiness unit: materially revise after valid `REVISE`, then use fresh reviewer. Two automatic `REVISE` verdicts stop resubmission; main dispositions every blocker as `FIX`, `DEFER`, or `REJECT`, then simplifies, narrows, or splits. Material fix/narrowing/split/evidence-backed disposition changing readiness claim records a new readiness epoch and opens exactly one closing fresh review. Another `REVISE` pauses or escalates; closing review cannot restart loop. Ask user only for unresolved P0/P1, product/authority choice, or unmet original scope—not merely permission for another review round. Cap never means READY; user-directed continuation remains allowed but not default. Never resubmit substantially unchanged Plan.",
-      "ambient_line": "After REVISE:material rev+fresh reviewer.After 2 auto REVISEs disposition blockers FIX/DEFER/REJECT;simplify/narrow/split.1 new epoch→1 closing review;REVISE pauses/escalates.Ask only unresolved P0/P1,authority/product choice,unmet scope.Cap≠READY;no same retry.",
+      "ambient_line": "After REVISE:material rev+fresh reviewer.After 2 auto REVISEs disposition blockers FIX/DEFER/REJECT;simplify/narrow/split.1 new epoch→1 closing review;REVISE pauses/escalates.Ask only unresolved P0/P1,authority/product choice,unmet scope.Cap≠READY;no retry.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -266,7 +266,7 @@
       "category": "severity",
       "source_line": 44,
       "source_clause": "- Role verdicts are evidence, never implementation/scope authority. Main checks reproducibility, introduced/in-scope status, exact-claim relevance, priority, confidence before `FIX`/`DEFER`/`REJECT`. Documented deferral or evidence-backed rejection addresses a finding; path overlap alone is irrelevant; implementation-caused regression remains relevant even when omitted from brief. P0 freezes slice/dependents and pauses; automatic containment is limited to agent-owned work/evidence, never external action. P1 requires approved-scope fix or pause. Introduced P2 stays blocking; other P2 fixes only within explicit acceptance, approved scope, bounded change, else defer with rationale and narrow claim. P3/P4 default defer/report; never change a `CONFIRMED` candidate for them or start dedicated fix/reverify loop.",
-      "ambient_line": "Verdicts=evidence,not authority.Pre-disposition check repro/intro/scope/relevance/priority/confidence.P0 freezes slice/dependents;no external containment.Fix P1/pause.Introduced P2 blocks;other P2 needs accepted scope or defer/narrow.P3/P4 defer/report;never alter CONFIRMED.",
+      "ambient_line": "Verdicts=evidence,not authority.Pre-disposition check repro/intro/scope/relevance/priority/confidence.P0 freezes slice/deps;no external containment.Fix P1/pause.Introduced P2 blocks;other P2 needs accepted scope or defer/narrow.P3/P4 defer/report;never alter CONFIRMED.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {
@@ -314,7 +314,7 @@
       "category": "liveness",
       "source_line": 53,
       "source_clause": "- `ASK` uses `AskUserQuestion` when available; otherwise end with `PAUSED_NEEDS_USER`, one concise question, choices, recommendation. Headless/noninteractive run exits—never poll, retry, guess, or continue affected slice. Questions belong to main session, never child. P0 freezes affected slice/dependents; cross-cutting P0 stops program. Stop run only for cross-cutting blocker, all remaining work depending on paused slice, new authority/product decision, destructive/irreversible/external action, exhausted budget/quota, unsafe environment, or unattainable original scope. Final report separates confirmed/fixed/deferred/regraded findings (original/revised priority, evidence, disposition), rejected findings with evidence, paused slices/dependents, inconclusive/unrun checks, narrowed claims, tests/gates/cost, external actions not taken.",
-      "ambient_line": "ASK:AskUserQuestion;else PAUSED_NEEDS_USER+1 Q/choices/rec.Headless cannot poll/retry/guess;children cannot ask.P0 freezes dependents;cross-cutting P0 stops all.Stop only on cross-cutting/dep blocker,authority/product choice,destructive/external action,budget/quota,unsafe env,impossible scope.Report outcomes/dispositions/pauses/gaps/narrowed claims/gates/cost/external actions.",
+      "ambient_line": "ASK:AskUserQuestion;else PAUSED_NEEDS_USER+1 Q/choices/rec.Headless cannot poll/retry/guess;children cannot ask.P0 freezes deps;cross-cutting P0 stops all.Stop only on cross-cutting/dep blocker,authority/product choice,destructive/external action,budget/quota,unsafe env,impossible scope.Report outcomes/dispositions/pauses/gaps/narrowed claims/gates/cost/external actions.",
       "focused_test": "tests.test_plugin.PluginArtifactTests.test_policy_requirement_matrix"
     },
     {

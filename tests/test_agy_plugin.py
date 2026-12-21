@@ -109,9 +109,15 @@ class AgyPluginTest(unittest.TestCase):
         self.assertIn('swarm{action:"model"', text)
         self.assertIn("@coordinator", text)
         self.assertIn("pdd-kit", text)
-        self.assertIn("PDD cross-family adversaries", text)
-        self.assertIn('workspace: "branch"', text)
         self.assertIn("read-only by", text.lower())
+        pdd_section = text.split("### PDD cross-family adversaries", 1)[1].split("\n## ", 1)[0]
+        self.assertIn('workspace: "branch"', pdd_section)
+        self.assertIn("without merging", pdd_section)
+        self.assertIn("pause and ask the user", pdd_section)
+        closeout = text.split("**Clean closeout**:", 1)[1]
+        self.assertIn("PDD cross-family", closeout)
+        self.assertIn("**never** merge", closeout)
+        self.assertIn("discard the branch", closeout)
         for role in ROLES:
             self.assertIn(f"`{role}`", text)
             rel_link = f"../../agents/{role}.md"

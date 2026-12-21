@@ -28,12 +28,12 @@ The last column is a candidate, not a plan: none of these mechanisms is built or
 | 11 | `e703296f` | Choose interaction shape first | Text | None |
 | 12 | `011eeb00` | The first `explore_then_plan` turn is read-only | Text | `PreToolUse` on `Write`/`Edit`/`NotebookEdit` in a turn the session marked read-only |
 | 13 | `e280ac38` | Invoke `baton-dispatch` before the dispatch choice on large or risky work | Text | None obvious |
-| 14 | `dad421dd` | Optional `pdd-kit` composition: authorized spec authoring, cross-family adversaries, `pdd-prove` + `verifier` split, spec freeze | Text | None obvious |
+| 14 | `0345e4bd` | Optional `pdd-kit` composition: authorized spec authoring, cross-family adversaries, `pdd-prove` + `verifier` split, spec freeze | Text | None obvious |
 | 15 | `28bcfe16` | Risk triggers; the four Plan-review triggers | Text | None: classification is judgment |
 | 16 | `b551db5a` | Small, local, stable work without a risk trigger stays direct | Text | None |
 | 17 | `e6826de3` | Discovery gate: bounded read-only discovery roles | Tool list for the roles' read-only limit; text for the gate | None |
 | 18 | `83e505ae` | Plan gate: one Plan, intent restated, stateful/protocol/script/migration spec completeness, fresh `plan-verifier` for Plan-review units | Tool list keeps `plan-verifier` read-only; text for the rest | None |
-| 19 | `fed65e91` | Approval gate: no source edit or implementation brief before approval | Text | `PreToolUse` on write tools and on `Agent` with an executor role until an approval marker exists |
+| 19 | `5d51df45` | Approval gate: no source edit or implementation brief before approval (except authorized `pdd-plan` planning writes; never production bodies/proofs) | Text | `PreToolUse` on write tools and on `Agent` with an executor role until an approval marker exists |
 | 20 | `2db7affa` | Execution gate: approved contract, routing among the three executors | Frontmatter routing for each role's model; text for the choice | None |
 | 21 | `70d96906` | Verification gate: fresh `verifier` on risk-triggered units | Tool list removes `verifier`'s editing tools (it keeps `Bash`, so no-write through the shell is text); text for calling it | `Stop` check that a risk-marked unit has a `verifier` result |
 | 25 | `d8f10e1d` | State phase and apply the dispatch brake before every Agent call | Text | None |
