@@ -6412,10 +6412,12 @@ class PolicyContractTests(unittest.TestCase):
                 fake_bin = config.parent / "fake-bin"
                 write_fake_date(fake_bin, first_stamp)
                 real_canon = os.path.realpath(real_target)
+                cp_source_log = config.parent / "cp-source-path"
                 fake_cp = fake_bin / "cp"
                 fake_cp.write_text(
                     "#!/bin/sh\n"
                     f"ln -sfn '{other_target}' '{config / 'settings.json'}'\n"
+                    f"printf '%s\\n' \"$1\" > '{cp_source_log}'\n"
                     'exec /bin/cp "$@"\n',
                     encoding="utf-8",
                 )
@@ -6435,6 +6437,10 @@ class PolicyContractTests(unittest.TestCase):
                 )
                 self.assertNotEqual(drifted.returncode, 0)
                 self.assertIn(b"not approved target", drifted.stderr)
+                self.assertEqual(
+                    cp_source_log.read_text(encoding="utf-8"),
+                    f"{real_canon}\n",
+                )
                 self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
                 self.assertFalse((config / "agents").exists())
 
