@@ -120,7 +120,8 @@ pilotfish Plugin, following those runbooks exactly.
 
 Resolve the effective Claude configuration root and run the read-only
 preflight. Show me the resolved root, proposed timestamped backup path, and
-exact files and settings you will change, then ask for one approval. After
+exact files and settings you will change, then ask for one approval. If
+settings.json is a symlink, show the link and its target in that request. After
 approval, create and read-back verify that backup. If any required backup copy
 or verification fails, stop before removing or installing anything. Only after
 the verified backup succeeds, remove the legacy pilotfish policy block,
@@ -133,7 +134,21 @@ the Plugin alongside any remaining legacy policy.
 ```
 
 The AI should need only that one write approval unless it discovers customized
-or ambiguous legacy state. The manual equivalent follows.
+or ambiguous legacy state, or the `settings.json` target changed. The manual
+equivalent follows.
+
+If `$CFG/settings.json` is a symlink, for example from GNU Stow, get approval for its target before you run the backup block. If it is not a symlink, skip these steps and leave `PILOTFISH_APPROVED_SETTINGS_TARGET` unset. A symlinked `CLAUDE.md` or `agents/` always stops the backup.
+
+1. **Resolve the target.** Follow the whole link chain to its canonical target, as in item 2 of [legacy Step 1](./AGENT-INSTALL.md#step-1--preflight-read-only). The result is the fully physical path that `realpath` prints. Stop in each of these cases:
+   - The link is dangling, loops, or does not end at a readable regular file.
+   - The target is not valid JSON. Do not print its contents.
+   - The uninstall will edit settings, but the target is not writable. Otherwise Uninstall steps 1 and 2 delete files, and step 3 then fails.
+   - The path contains a newline or another control character.
+2. **Ask for approval.** Show the link and the target in the same single approval. Say so if the target is outside the physical path of `$CFG`. Say that the edit changes a file that other profiles or machines may share. Say that the backup is a lasting plain copy, and that it includes any secrets under `env`.
+3. **Pass the approved path to the block.** Put `PILOTFISH_APPROVED_SETTINGS_TARGET='<approved path>'` on its own line before the block, in the same shell invocation. Do not export it. Write each `'` in the path as `'\''`. Use exactly the path that the user approved for this migration. Never recompute it. Never reuse a value from an earlier install.
+4. **If the block stops.** If it reports a different path, show that path and get a new approval.
+
+The variable proves only that the link still resolves to that path. It does not prove that the user approved it.
 
 Back up the effective configuration before removing anything:
 
@@ -145,6 +160,60 @@ case "$CFG" in
   /*) ;;
   *) echo "Stop: CLAUDE_CONFIG_DIR must be absolute." >&2; exit 1 ;;
 esac
+pilotfish_canonical_path() {
+  CANON_CUR=$1
+  CANON_HOPS=0
+  while [ -L "$CANON_CUR" ]; do
+    CANON_HOPS=$((CANON_HOPS + 1))
+    if [ "$CANON_HOPS" -gt 40 ]; then
+      echo "Stop: symlink loop while resolving $1." >&2
+      exit 1
+    fi
+    CANON_DIR=${CANON_CUR%/*}
+    CANON_DIR=${CANON_DIR:-/}
+    CANON_PHYS=$(cd -P -- "$CANON_DIR" && pwd -P)
+    CANON_LINK=$(readlink "$CANON_CUR")
+    case "$CANON_LINK" in
+      /*) CANON_CUR=$CANON_LINK ;;
+      *) CANON_CUR="$CANON_PHYS/$CANON_LINK" ;;
+    esac
+  done
+  CANON_DIR=${CANON_CUR%/*}
+  CANON_DIR=${CANON_DIR:-/}
+  CANON_PHYS=$(cd -P -- "$CANON_DIR" && pwd -P)
+  if [ "$CANON_PHYS" = "/" ]; then
+    printf '/%s\n' "${CANON_CUR##*/}"
+  else
+    printf '%s/%s\n' "$CANON_PHYS" "${CANON_CUR##*/}"
+  fi
+}
+
+# A symlinked settings.json is backed up only when it still resolves to the approved target.
+pilotfish_check_settings_link() {
+  if [ -L "$CFG/settings.json" ]; then
+    if [ -z "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
+      echo "Stop: settings.json is a symlink, but PILOTFISH_APPROVED_SETTINGS_TARGET is unset. Get the user's approval for its target first." >&2
+      return 1
+    elif [ ! -f "$CFG/settings.json" ] || [ ! -r "$CFG/settings.json" ]; then
+      echo "Stop: settings.json must resolve to a readable regular file." >&2
+      return 1
+    fi
+    ACTUAL_SETTINGS_TARGET=$(pilotfish_canonical_path "$CFG/settings.json") || return 1
+    if [ "$ACTUAL_SETTINGS_TARGET" != "$PILOTFISH_APPROVED_SETTINGS_TARGET" ]; then
+      echo "Stop: settings.json resolves to $ACTUAL_SETTINGS_TARGET, not approved target $PILOTFISH_APPROVED_SETTINGS_TARGET." >&2
+      return 1
+    fi
+  elif [ -n "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
+    echo "Stop: settings.json is no longer a symlink to $PILOTFISH_APPROVED_SETTINGS_TARGET." >&2
+    return 1
+  fi
+}
+
+if ! pilotfish_check_settings_link; then
+  exit 1
+fi
+SETTINGS_SOURCE=${PILOTFISH_APPROVED_SETTINGS_TARGET:-$CFG/settings.json}
+
 STAMP=$(date +%Y%m%d-%H%M%S)
 BACKUP="$CFG/pilotfish-backups/pilotfish-global-$STAMP"
 BACKUP_TEMP="$CFG/pilotfish-backups/.pilotfish-global-$STAMP.tmp"
@@ -190,9 +259,11 @@ if [ -e "$CFG/CLAUDE.md" ] || [ -L "$CFG/CLAUDE.md" ]; then
 fi
 
 if [ -e "$CFG/settings.json" ] || [ -L "$CFG/settings.json" ]; then
-  if [ -L "$CFG/settings.json" ] || [ ! -f "$CFG/settings.json" ]; then
-    pilotfish_backup_fail "settings.json must be a regular file."
-  elif ! cp "$CFG/settings.json" "$BACKUP_TEMP/settings.json"; then
+  if ! pilotfish_check_settings_link; then
+    pilotfish_backup_fail "settings.json changed after the first check."
+  elif [ -L "$SETTINGS_SOURCE" ] || [ ! -f "$SETTINGS_SOURCE" ]; then
+    pilotfish_backup_fail "settings.json must be a regular file or an approved symlink to one."
+  elif ! cp "$SETTINGS_SOURCE" "$BACKUP_TEMP/settings.json"; then
     pilotfish_backup_fail "settings.json backup copy failed."
   fi
   if [ -L "$BACKUP_TEMP/settings.json" ] || \
@@ -219,7 +290,9 @@ fi
 if ! mv "$BACKUP_TEMP" "$BACKUP"; then
   pilotfish_backup_fail "backup publication failed."
 fi
-if [ -L "$BACKUP" ] || [ ! -d "$BACKUP" ]; then
+if ! pilotfish_check_settings_link; then
+  pilotfish_published_backup_fail "settings.json changed while it was being backed up."
+elif [ -L "$BACKUP" ] || [ ! -d "$BACKUP" ]; then
   pilotfish_published_backup_fail "published backup must be a directory."
 elif [ "$BACKED_UP_CLAUDE" -eq 1 ] && \
     { [ -L "$BACKUP/CLAUDE.md" ] || [ ! -f "$BACKUP/CLAUDE.md" ] || \
@@ -233,10 +306,16 @@ elif [ "$BACKED_UP_AGENTS" -eq 1 ] && \
     { [ -L "$BACKUP/agents" ] || [ ! -d "$BACKUP/agents" ] || \
       ! diff -r "$CFG/agents" "$BACKUP/agents" >/dev/null 2>&1; }; then
   pilotfish_published_backup_fail "published agents backup verification failed."
+elif ! pilotfish_check_settings_link; then
+  pilotfish_published_backup_fail "settings.json changed during the final verification."
 fi
 ```
 
-Continue only if the backup block exits `0`. If any copy or read-back verification fails, stop before legacy removal or Plugin installation and leave the original configuration unchanged. Then follow the [legacy uninstall procedure](./AGENT-INSTALL.md#uninstall): remove only the matching pilotfish agent files, the single `pilotfish:begin/end` block, and settings values attributable to that install. Preserve user-customized files and unrelated settings. Re-run the preflight check above; continue only after it prints the no-legacy diagnostic.
+Continue only if the backup block exits `0`. If any copy or read-back verification fails, stop before legacy removal or Plugin installation and leave the original configuration unchanged.
+
+If `$CFG/settings.json` is a symlink, do one more check. Right before Uninstall step 1, check the link, the target, writability, and JSON again. If anything differs from what the user approved, stop and ask again. In Uninstall step 3, edit that same approved target.
+
+Then follow the [legacy uninstall procedure](./AGENT-INSTALL.md#uninstall): remove only the matching pilotfish agent files, the single `pilotfish:begin/end` block, and settings values attributable to that install. Preserve user-customized files and unrelated settings. Re-run the preflight check above; continue only after it prints the no-legacy diagnostic.
 
 ## Choose the main model before installation
 
@@ -248,6 +327,8 @@ Then make one explicit user-approved main-model choice and use `/status` inside 
 
 1. **Persistent:** merge `"model": "opus"` into the highest-priority editable scope that currently sets `model`—local, project, or user—while preserving every other key. If no editable scope sets `model` and no managed selection blocks persistent setup, explicitly approve creating or merging `"model": "opus"` in the user `$CFG/settings.json`. A lower-priority user setting does not override a project or local model selection. A managed non-Opus `model` remains the startup default, so this option alone does not establish persistent Opus selection.
 2. **Per session:** leave persistent settings unchanged and launch every pilotfish session explicitly with `claude --model opus`. Model selection is a documented key-specific exception to generic settings precedence: `--model` overrides a `model` value from any settings file for that session. It remains constrained by managed `availableModels` and organization model restrictions, so the common effective-scope checks above still apply. See the [official model configuration](https://code.claude.com/docs/en/model-config) and [command-line override behavior](https://code.claude.com/docs/en/configuration#the-command-line-overrides-your-files-for-one-session).
+
+One rule covers every settings file you edit in this section: user, project, or local, for `model` or `availableModels`. Resolve the canonical target before you read the file. If it is not the path you expect, the file or a parent folder such as `.claude` is a symlink, and the rest of this rule applies. Stop if the target is dangling, loops, or is not a regular file. A missing file is different from a dangling link. If the file does not exist, is not itself a symlink, and its folder resolves to an existing directory, show the physical path where the file will be created. Get approval, then create the file at that path. Never print unexpected contents. Show the link and the canonical target. Say so if the target is outside the project or `$CFG`. Then get approval. Edit the target in place, by its canonical path, with the safe write rules of [legacy Step 3.2](./AGENT-INSTALL.md#32-settingsjson--merge-key-by-key). Keep the link, and never rename a new file over it. After the edit, confirm that the link and its raw target are unchanged. Stop and ask if the target is not writable, changed, or is shared with another profile.
 
 Stop only when managed `availableModels` or another organization restriction prevents selecting Opus, or when `/status` does not confirm an effective Opus main after the chosen setup. Do not silently mutate configuration. If the user keeps a non-Opus main model, the Plugin may still install and load, but the advertised Opus-main tiering is not established.
 
@@ -335,6 +416,12 @@ claude plugin marketplace remove --scope user pilotfish
 ```
 
 Restart Claude Code. If you need the legacy global installation again, restore only the reviewed backup made during migration by following the legacy runbook; never run both installation methods together. That backup is in `$CFG/pilotfish-backups/pilotfish-global-<stamp>/`; a migration made before backups moved there left it in `$CFG/backups/pilotfish-global-<stamp>/`, if it still exists.
+
+If `$CFG/settings.json` is a symlink, never copy the backed-up `settings.json` over it, and never rename a file over it. A copy drops the keys added after the migration. A rename replaces the link. Merge back only the keys that the migration removed or changed (`model`, `fallbackModel`, `availableModels`). The backup is evidence for those keys, not a replacement file. If the backup has no `model` key but the current settings do, show the current value and ask whether to remove it or keep it.
+
+1. Show the link and its canonical target. Show the current and the restored value of each key. Then get approval.
+2. Merge the approved keys into the target. For `availableModels`, add missing entries and never replace the list.
+3. In both steps, follow the symlink rule in [Choose the main model](#choose-the-main-model-before-installation): the same stops, the same safe write rules, and the same link check after the edit.
 
 From the second Plugin-capable release onward, choose a prior `A.B.C` release whose root `vA.B.C` and Plugin `pilotfish--vA.B.C` tags identify the same reviewed pilotfish version. Then reinstall from that immutable root tag:
 
