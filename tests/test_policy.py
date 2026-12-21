@@ -5550,6 +5550,10 @@ class PolicyContractTests(unittest.TestCase):
         first_stamp = "20260823-020304"
         second_stamp = "20260823-020305"
         legacy_stamp = "00000000-000000"
+        unapproved_symlink_stop = (
+            b"Stop: settings.json is a symlink, but PILOTFISH_APPROVED_SETTINGS_TARGET is unset. "
+            b"Go back to Step 2 and get the user's approval for its target."
+        )
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
 
@@ -5561,7 +5565,7 @@ class PolicyContractTests(unittest.TestCase):
                 fake_date.chmod(0o755)
 
             def run(
-                config: Path, stamp: str
+                config: Path, stamp: str, approved: str | None = None
             ) -> tuple[subprocess.CompletedProcess[bytes], Path]:
                 root = config.parent
                 fake_bin = root / "fake-bin"
@@ -5570,6 +5574,14 @@ class PolicyContractTests(unittest.TestCase):
                 sentinel = root / "mutation-sentinel"
                 if sentinel.exists():
                     sentinel.unlink()
+                env = {
+                    "CLAUDE_CONFIG_DIR": str(config),
+                    "HOME": str(root / "home"),
+                    "PATH": f"{fake_bin}:/usr/bin:/bin",
+                    "PILOTFISH_MUTATION_SENTINEL": str(sentinel),
+                }
+                if approved is not None:
+                    env["PILOTFISH_APPROVED_SETTINGS_TARGET"] = approved
                 completed = subprocess.run(
                     [
                         "/bin/sh",
@@ -5578,12 +5590,7 @@ class PolicyContractTests(unittest.TestCase):
                         + "\nprintf '%s\\n' mutated > \"$PILOTFISH_MUTATION_SENTINEL\"\n",
                     ],
                     cwd=root,
-                    env={
-                        "CLAUDE_CONFIG_DIR": str(config),
-                        "HOME": str(root / "home"),
-                        "PATH": f"{fake_bin}:/usr/bin:/bin",
-                        "PILOTFISH_MUTATION_SENTINEL": str(sentinel),
-                    },
+                    env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     check=False,
@@ -5970,7 +5977,7 @@ class PolicyContractTests(unittest.TestCase):
                 target.write_bytes(original["settings.json"])
                 (config / "settings.json").unlink()
                 (config / "settings.json").symlink_to(target)
-                linked, sentinel = run(config, first_stamp)
+                linked, sentinel = run(config, first_stamp, os.path.realpath(target))
                 self.assertEqual(linked.returncode, 0, linked.stderr)
                 self.assertTrue(sentinel.exists())
                 self.assertEqual(listing(config, "settings.json.pilotfish-*"), [baseline_name])
@@ -5992,7 +5999,7 @@ class PolicyContractTests(unittest.TestCase):
                         hop.symlink_to(target)
                         raw_target = "../hop-settings.json"
                         link_path.symlink_to(raw_target)
-                    completed, sentinel = run(config, first_stamp)
+                    completed, sentinel = run(config, first_stamp, os.path.realpath(target))
                     self.assertEqual(completed.returncode, 0, completed.stderr)
                     self.assertTrue(sentinel.exists())
                     backup_name = f"settings.json.pilotfish-{first_stamp}"
@@ -6022,7 +6029,7 @@ class PolicyContractTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 fake_cmp.chmod(0o755)
-                swept, sentinel = run(config, first_stamp)
+                swept, sentinel = run(config, first_stamp, os.path.realpath(target))
                 self.assertNotEqual(swept.returncode, 0)
                 self.assertFalse(sentinel.exists())
                 self.assertFalse((config / "agents").exists())
@@ -6034,6 +6041,213 @@ class PolicyContractTests(unittest.TestCase):
                 self.assertFalse(published.is_symlink())
                 self.assertEqual(published.read_bytes(), target_bytes)
                 self.assertEqual((config / "CLAUDE.md").read_bytes(), original["CLAUDE.md"])
+
+            # #127: a symlinked settings.json is only backed up when it is bound to the
+            # target approved in Step 2. Without the variable the block stops before any
+            # backup, on a fresh install and on an upgrade that needs no settings backup.
+            for install_mode in ("fresh", "upgrade"):
+                with self.subTest(
+                    case="symlinked settings.json without approved target stops",
+                    mode=install_mode,
+                ):
+                    baseline_name = f"settings.json.pilotfish-{legacy_stamp}"
+                    config, original = prepare(
+                        f"linked-unapproved-{install_mode}",
+                        settings=False,
+                        claude=markers if install_mode == "upgrade" else b"user policy\n",
+                        legacy={legacy_claude: b"old policy\n"},
+                        current={baseline_name: pristine} if install_mode == "upgrade" else None,
+                    )
+                    target = config.parent / "dotfiles-settings.json"
+                    target_bytes = b'{"model":"sonnet"}\n'
+                    target.write_bytes(target_bytes)
+                    link_path = config / "settings.json"
+                    link_path.symlink_to(target)
+                    raw_target = os.readlink(link_path)
+                    stopped, sentinel = run(config, first_stamp)
+                    assert_stopped(stopped, sentinel, config, original)
+                    self.assertIn(
+                        unapproved_symlink_stop,
+                        stopped.stderr,
+                    )
+                    self.assertNotIn(str(target).encode(), stopped.stderr)
+                    self.assertEqual(listing(config, f"*{first_stamp}*"), [])
+                    if install_mode == "fresh":
+                        self.assertFalse((config / "pilotfish-backups").exists())
+                    else:
+                        self.assertEqual(
+                            listing(config, "settings.json.pilotfish-*"), [baseline_name]
+                        )
+                        self.assertFalse(
+                            (config / "pilotfish-backups" / legacy_claude).exists()
+                        )
+                    self.assertTrue(link_path.is_symlink())
+                    self.assertEqual(os.readlink(link_path), raw_target)
+                    self.assertEqual(target.read_bytes(), target_bytes)
+
+            # #127: settings.json is a regular file when the block starts and becomes a
+            # symlink to another file during the run: before the settings backup (fake
+            # mkdir) or during its copy (fake cp). Both must stop without a backup.
+            for moment, utility in (("before the backup", "mkdir"), ("during the copy", "cp")):
+                with self.subTest(
+                    case="settings.json replaced by a symlink during Step 3.1 stops",
+                    moment=moment,
+                ):
+                    config, original = prepare(f"linked-race-{utility}", settings=False)
+                    settings_path = config / "settings.json"
+                    settings_path.write_bytes(b'{"model":"opus"}\n')
+                    other = config.parent / "other-settings.json"
+                    other_bytes = b'{"model":"haiku"}\n'
+                    other.write_bytes(other_bytes)
+                    swapped = config.parent / "swapped"
+                    fake = config.parent / "fake-bin" / utility
+                    if utility == "mkdir":
+                        fake.write_text(
+                            "#!/bin/sh\n"
+                            f"/bin/ln -sfn '{other}' '{settings_path}'\n"
+                            f"printf '%s\\n' swapped > '{swapped}'\n"
+                            'exec /bin/mkdir "$@"\n',
+                            encoding="utf-8",
+                        )
+                    else:
+                        fake.write_text(
+                            "#!/bin/sh\n"
+                            f"if [ ! -e '{swapped}' ]; then\n"
+                            f"  /bin/rm -f '{settings_path}'\n"
+                            f"  /bin/ln -s '{other}' '{settings_path}'\n"
+                            f"  printf '%s\\n' swapped > '{swapped}'\n"
+                            "fi\n"
+                            'exec /bin/cp "$@"\n',
+                            encoding="utf-8",
+                        )
+                    fake.chmod(0o755)
+                    raced, sentinel = run(config, first_stamp)
+                    # settings.json is now the swapped link: check only CLAUDE.md here.
+                    assert_stopped(
+                        raced, sentinel, config, {"CLAUDE.md": original["CLAUDE.md"]}
+                    )
+                    self.assertTrue(swapped.exists())
+                    self.assertIn(
+                        unapproved_symlink_stop,
+                        raced.stderr,
+                    )
+                    self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                    self.assertEqual(listing(config, "CLAUDE.md.pilotfish-*"), [])
+                    self.assertTrue(settings_path.is_symlink())
+                    self.assertEqual(os.readlink(settings_path), str(other))
+                    self.assertEqual(other.read_bytes(), other_bytes)
+
+            # #127: the last check, just before `mkdir -p "$CFG/agents"`. An upgrade with
+            # an active baseline makes no settings backup, so only the checks at the start
+            # and at the end of the block look at settings.json. A regular settings.json
+            # that becomes a symlink after the first check (fake mkdir) or during the
+            # CLAUDE.md backup (fake cp) must stop the block before agents/ is created.
+            for moment, utility in (
+                ("after the first check", "mkdir"),
+                ("during the CLAUDE.md backup", "cp"),
+            ):
+                with self.subTest(
+                    case="settings.json replaced by a symlink after the settings checks stops at the last check",
+                    moment=moment,
+                ):
+                    baseline_name = f"settings.json.pilotfish-{legacy_stamp}"
+                    config, original = prepare(
+                        f"linked-late-race-{utility}",
+                        claude=markers,
+                        current={baseline_name: pristine},
+                    )
+                    settings_path = config / "settings.json"
+                    other = config.parent / "other-settings.json"
+                    other_bytes = b'{"model":"haiku"}\n'
+                    other.write_bytes(other_bytes)
+                    swapped = config.parent / "swapped"
+                    fake = config.parent / "fake-bin" / utility
+                    if utility == "mkdir":
+                        fake.write_text(
+                            "#!/bin/sh\n"
+                            f"/bin/ln -sfn '{other}' '{settings_path}'\n"
+                            f"printf '%s\\n' swapped > '{swapped}'\n"
+                            'exec /bin/mkdir "$@"\n',
+                            encoding="utf-8",
+                        )
+                    else:
+                        # Swap only while CLAUDE.md is copied, and only on the first call.
+                        fake.write_text(
+                            "#!/bin/sh\n"
+                            'case "$1" in\n'
+                            "  */CLAUDE.md)\n"
+                            f"    if [ ! -e '{swapped}' ]; then\n"
+                            f"      /bin/rm -f '{settings_path}'\n"
+                            f"      /bin/ln -s '{other}' '{settings_path}'\n"
+                            f"      printf '%s\\n' swapped > '{swapped}'\n"
+                            "    fi\n"
+                            "    ;;\n"
+                            "esac\n"
+                            'exec /bin/cp "$@"\n',
+                            encoding="utf-8",
+                        )
+                    fake.chmod(0o755)
+                    raced, sentinel = run(config, first_stamp)
+                    # settings.json is now the swapped link: check only CLAUDE.md here.
+                    assert_stopped(
+                        raced, sentinel, config, {"CLAUDE.md": original["CLAUDE.md"]}
+                    )
+                    self.assertTrue(swapped.exists())
+                    self.assertIn(unapproved_symlink_stop, raced.stderr)
+                    self.assertEqual(listing(config, "settings.json.pilotfish-*"), [baseline_name])
+                    self.assertEqual(
+                        (config / "pilotfish-backups" / baseline_name).read_bytes(), pristine
+                    )
+                    # The CLAUDE.md backup was made before the last check and is kept.
+                    claude_backup = f"CLAUDE.md.pilotfish-{first_stamp}"
+                    self.assertEqual(listing(config, "CLAUDE.md.pilotfish-*"), [claude_backup])
+                    self.assertEqual(
+                        (config / "pilotfish-backups" / claude_backup).read_bytes(),
+                        original["CLAUDE.md"],
+                    )
+                    self.assertTrue(settings_path.is_symlink())
+                    self.assertEqual(os.readlink(settings_path), str(other))
+                    self.assertEqual(other.read_bytes(), other_bytes)
+
+            # #127: CLAUDE_CONFIG_DIR reached through a directory symlink (as with macOS
+            # /var -> /private/var). The block compares the fully physical path, as
+            # realpath prints it, so a path through the directory symlink is refused.
+            with self.subTest(case="config root behind a directory symlink needs the physical target"):
+                real_config, original = prepare("dir-alias/real", settings=False)
+                real_root = real_config.parent
+                dotfiles = real_root / "dotfiles"
+                dotfiles.mkdir()
+                target_bytes = b'{"model":"sonnet"}\n'
+                (dotfiles / "settings.json").write_bytes(target_bytes)
+                (real_config / "settings.json").symlink_to("../dotfiles/settings.json")
+                alias_root = real_root.parent / "alias"
+                alias_root.symlink_to("real")
+                config = alias_root / "config"
+                link_path = config / "settings.json"
+                aliased_target = str(alias_root / "dotfiles" / "settings.json")
+                physical_target = os.path.realpath(aliased_target)
+                self.assertNotEqual(aliased_target, physical_target)
+
+                # (b) The path through the directory symlink is not the approved target.
+                refused, sentinel = run(config, first_stamp, aliased_target)
+                assert_stopped(refused, sentinel, config, original)
+                self.assertIn(b"not approved target", refused.stderr)
+                self.assertIn(
+                    f"resolves to {physical_target}, not approved target {aliased_target}".encode(),
+                    refused.stderr,
+                )
+                self.assertFalse((config / "pilotfish-backups").exists())
+
+                # (a) The physical path, as realpath prints it, is accepted.
+                accepted, sentinel = run(config, first_stamp, physical_target)
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                self.assertTrue(sentinel.exists())
+                backup = config / "pilotfish-backups" / f"settings.json.pilotfish-{first_stamp}"
+                self.assertTrue(backup.is_file())
+                self.assertFalse(backup.is_symlink())
+                self.assertEqual(backup.read_bytes(), target_bytes)
+                self.assertTrue(link_path.is_symlink())
+                self.assertEqual(os.readlink(link_path), "../dotfiles/settings.json")
 
             for install_mode in ("fresh", "upgrade"):
                 for bad_kind in ("dangling", "directory", "unreadable"):
@@ -6485,6 +6699,12 @@ class PolicyContractTests(unittest.TestCase):
             self.assertIn("without printing raw contents", step1)
             self.assertIn('`[ -w "$CANONICAL_TARGET" ]`', step1)
             self.assertIn("lies outside `$CFG`", step1)
+            self.assertIn(
+                "every symlink in the chain and in every parent directory is resolved, "
+                'as `realpath "$CFG/settings.json"` prints it',
+                step1,
+            )
+            self.assertIn("the exact path that Step 2 shows and that Step 3.1 compares against", step1)
 
             # Step 2 approval disclosure
             self.assertIn("canonical resolved target path", step2)
@@ -6495,7 +6715,30 @@ class PolicyContractTests(unittest.TestCase):
             self.assertIn("CLAUDE_CONFIG_DIR must be absolute", script)
             self.assertIn("PILOTFISH_APPROVED_SETTINGS_TARGET", installer)
             self.assertIn("PILOTFISH_APPROVED_SETTINGS_TARGET", script)
-            self.assertEqual(script.count("allow-symlink"), 3)  # case arm, post-publish guard, settings.json call
+            # #127: settings.json is backed up in strict mode only. The allow-symlink arm of
+            # pilotfish_backup_file stays, but no call outside the function passes it.
+            self.assertIn("SETTINGS_BACKUP_MODE=strict", script)
+            self.assertNotIn("SETTINGS_BACKUP_MODE=allow-symlink", script)
+            backup_def_start = script.index("pilotfish_backup_file() {")
+            backup_def_end = script.index("\n}\n", backup_def_start)
+            outside_backup_def = script[:backup_def_start] + script[backup_def_end:]
+            self.assertIn("pilotfish_backup_file \\\n", outside_backup_def)
+            self.assertNotIn("allow-symlink", outside_backup_def)
+            step31 = installer[installer.index("### 3.1") : installer.index("### 3.2")]
+            self.assertIn("The block stops if the variable is unset", step31)
+            self.assertIn("never compute it again in this step", step31)
+            self.assertIn("before and after the settings backup", step31)
+            self.assertIn("go back to Step 2", step31)
+            self.assertIn("and again at the end of the block", step31)
+            self.assertIn("do not set the variable to the reported path yourself", step31)
+            self.assertIn("show the user the path that the block reported", step31)
+            final_check = (
+                "if ! pilotfish_check_approved_settings_target; then\n"
+                "  exit 1\n"
+                "fi\n"
+                'mkdir -p "$CFG/agents"'
+            )
+            self.assertTrue(script.endswith(final_check), "final settings check must precede mkdir agents")
             self.assertIn("Never restore from a `settings.json.pilotfish-upgrade-*` backup", uninstall)
             self.assertIn("get confirmation", uninstall)
             self.assertIn("the pre-install value is unknown", uninstall)
@@ -6507,6 +6750,10 @@ class PolicyContractTests(unittest.TestCase):
             stop_rule = installer[installer.index("This block must exit `0`") :].split("\n\n", 1)[0]
             self.assertIn("If `$CFG/CLAUDE.md` exists but is a symlink, unreadable", stop_rule)
             self.assertIn("`$CFG/settings.json` exists (or is a symlink)", stop_rule)
+            self.assertIn(
+                "if `$CFG/settings.json` is a symlink and `PILOTFISH_APPROVED_SETTINGS_TARGET` is unset",
+                stop_rule,
+            )
             self.assertIn("`.absent`", stop_rule)
             self.assertIn("`$CFG/pilotfish-backups/`", uninstall)
 

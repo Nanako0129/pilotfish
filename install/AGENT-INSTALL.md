@@ -57,7 +57,7 @@ When the user asks to **update** (rather than fresh-install), run this before St
 Gather the current state before proposing anything:
 
 1. Run `claude --version` and parse its semantic version. pilotfish requires **Claude Code 2.1.219 or newer** as its tested floor for Opus 5-aware alias routing; this is also newer than the verified baseline that enforces agent `tools` allowlists. The version floor does not guarantee one exact backend for every provider, account, or settings stack. If the command is unavailable, its version cannot be parsed, or it reports an older version, **stop before presenting a write plan or changing anything** and ask the user to update Claude Code. Do not install a prompt-only approximation: `plan-verifier` and `security-reviewer` depend on enforced tool exclusion to preserve the pre-approval read-only boundary.
-2. Inspect `$CFG/settings.json`. If it is a symlink, resolve the full symlink chain to its canonical target path; **stop before presenting a write plan** if the link is broken (dangling), loops, or resolves to anything other than a readable regular file (e.g. a directory, FIFO, or unreadable file) — the same applies if `$CFG/settings.json` exists as a non-symlink that is not a readable regular file. Validate that it is valid JSON without printing raw contents of an unexpected or non-JSON file, then note the current `model` and whether `fallbackModel` / `availableModels` exist. If Step 3.2 will need to modify `settings.json`, verify that the canonical target is writable (`[ -w "$CANONICAL_TARGET" ]`) before proceeding to Step 2 and Step 3.1, so read-only targets (such as a Nix store path) stop cleanly before any backup or directory mutation (no-op updates where Step 3.2 makes no edit may still proceed). If `$CFG/settings.json` is a symlink whose resolved canonical target lies outside `$CFG` (e.g. a dotfiles repo or GNU Stow link), note that path for Step 2. If `$CFG/settings.json` does not exist at all (neither a file nor a symlink), you will create a minimal one in Step 3.2.
+2. Inspect `$CFG/settings.json`. If it is a symlink, resolve the full symlink chain to its canonical target path; **stop before presenting a write plan** if the link is broken (dangling), loops, or resolves to anything other than a readable regular file (e.g. a directory, FIFO, or unreadable file) — the same applies if `$CFG/settings.json` exists as a non-symlink that is not a readable regular file. The canonical target path is the fully physical path: every symlink in the chain and in every parent directory is resolved, as `realpath "$CFG/settings.json"` prints it. This is the exact path that Step 2 shows and that Step 3.1 compares against. Validate that it is valid JSON without printing raw contents of an unexpected or non-JSON file, then note the current `model` and whether `fallbackModel` / `availableModels` exist. If Step 3.2 will need to modify `settings.json`, verify that the canonical target is writable (`[ -w "$CANONICAL_TARGET" ]`) before proceeding to Step 2 and Step 3.1, so read-only targets (such as a Nix store path) stop cleanly before any backup or directory mutation (no-op updates where Step 3.2 makes no edit may still proceed). If `$CFG/settings.json` is a symlink whose resolved canonical target lies outside `$CFG` (e.g. a dotfiles repo or GNU Stow link), note that path for Step 2. If `$CFG/settings.json` does not exist at all (neither a file nor a symlink), you will create a minimal one in Step 3.2.
 3. Read `$CFG/CLAUDE.md` if it exists. Check for existing `<!-- pilotfish:begin -->` / `<!-- pilotfish:end -->` markers — their presence means this is an **upgrade**, not a fresh install.
 4. List `$CFG/agents/` and note which of the eight pilotfish filenames already exist. **Also read the `name:` frontmatter of every existing agent file (any filename)** — Claude Code resolves collisions by the `name` field, not the filename, and loads only one definition per name. If any existing agent already declares `name: scout`, `Explore`, `plan-verifier`, `security-reviewer`, `mech-executor`, `executor`, `verifier`, or `security-executor`, flag it as a name collision in the plan and ask the user whether to rename theirs, skip that pilotfish role, or overwrite. Likewise note any enabled **plugin** that ships agents with these names — a user-level file shadows the plugin's version (still reachable via its scoped `plugin:name`).
 5. Check whether the environment variable `CLAUDE_CODE_SUBAGENT_MODEL` is set (`echo "$CLAUDE_CODE_SUBAGENT_MODEL"`).
@@ -72,7 +72,7 @@ State the resolved `$CFG` from Step 0 above the table, then show the user a tabl
 
 ### 3.1 Backup and directories
 
-Backups go to `$CFG/pilotfish-backups/`, never to `$CFG/backups/`. Claude Code manages `$CFG/backups/` itself and has been observed deleting older files there by modification time ([#118](https://github.com/Nanako0129/pilotfish/issues/118)). Installs made before this change wrote their backups to `$CFG/backups/`; the block below copies any that are still there into `$CFG/pilotfish-backups/` and leaves the originals in place. Copies are made without `cp -p`, so a backup's modification time is when it was made, not when its source was last edited. When `$CFG/settings.json` is a symlink, set `PILOTFISH_APPROVED_SETTINGS_TARGET` to the canonical target path approved in Step 2 before running this block so it verifies the symlink has not drifted before copying it.
+Backups go to `$CFG/pilotfish-backups/`, never to `$CFG/backups/`. Claude Code manages `$CFG/backups/` itself and has been observed deleting older files there by modification time ([#118](https://github.com/Nanako0129/pilotfish/issues/118)). Installs made before this change wrote their backups to `$CFG/backups/`; the block below copies any that are still there into `$CFG/pilotfish-backups/` and leaves the originals in place. Copies are made without `cp -p`, so a backup's modification time is when it was made, not when its source was last edited. When `$CFG/settings.json` is a symlink, set `PILOTFISH_APPROVED_SETTINGS_TARGET` to the exact canonical target path shown in the Step 2 approval before running this block. The block stops if the variable is unset. It checks the link against the approved path at the start, before and after the settings backup when one is made, and again at the end of the block. So a symlink that appears during the run and is still there at one of these checks also stops it. Use the path from Step 2; never compute it again in this step (for example with `realpath`). If you do not have that path, go back to Step 2. If the block stops because the link resolves to a different path than the approved one, do not set the variable to the reported path yourself. Go back to Step 2, show the user the path that the block reported, and get their approval for it before you run the block again.
 
 ```bash
 set -eu
@@ -99,6 +99,7 @@ pilotfish_backup_file() {
         exit 1
       fi
       ;;
+    # No caller since #127: settings.json is backed up in strict mode.
     allow-symlink)
       if [ ! -f "$BACKUP_SOURCE" ] || [ ! -r "$BACKUP_SOURCE" ]; then
         echo "Stop: $BACKUP_LABEL must be a readable regular file (or a symlink to one)." >&2
@@ -201,6 +202,10 @@ pilotfish_canonical_path() {
 }
 
 pilotfish_check_approved_settings_target() {
+  if [ -L "$CFG/settings.json" ] && [ -z "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
+    echo "Stop: settings.json is a symlink, but PILOTFISH_APPROVED_SETTINGS_TARGET is unset. Go back to Step 2 and get the user's approval for its target." >&2
+    return 1
+  fi
   if [ -n "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
     case "$PILOTFISH_APPROVED_SETTINGS_TARGET" in
       /*) ;;
@@ -338,21 +343,18 @@ if [ "$SETTINGS_BACKUP_EXISTS" -eq 0 ]; then
     fi
     SETTINGS_BACKUP_TEMP="$BACKUPS/.pilotfish-settings-$STAMP.tmp"
     SETTINGS_BACKUP_SOURCE="$CFG/settings.json"
-    SETTINGS_BACKUP_MODE=allow-symlink
+    SETTINGS_BACKUP_MODE=strict
+    if ! pilotfish_check_approved_settings_target; then
+      exit 1
+    fi
     if [ -n "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
-      if ! pilotfish_check_approved_settings_target; then
-        exit 1
-      fi
       SETTINGS_BACKUP_SOURCE="$PILOTFISH_APPROVED_SETTINGS_TARGET"
-      SETTINGS_BACKUP_MODE=strict
     fi
     pilotfish_backup_file \
       "$SETTINGS_BACKUP_SOURCE" "$SETTINGS_BACKUP" "$SETTINGS_BACKUP_TEMP" settings.json "$SETTINGS_BACKUP_MODE"
-    if [ -n "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
-      if ! pilotfish_check_approved_settings_target; then
-        rm -f "$SETTINGS_BACKUP"
-        exit 1
-      fi
+    if ! pilotfish_check_approved_settings_target; then
+      rm -f "$SETTINGS_BACKUP"
+      exit 1
     fi
   elif [ "$PILOTFISH_INSTALLED" -eq 0 ]; then
     ABSENT_MARKER="$BACKUPS/settings.json.pilotfish-$STAMP.absent"
@@ -408,10 +410,14 @@ if [ "$WRITE_SETTINGS_ABSENT" -eq 1 ]; then
     exit 1
   fi
 fi
+# Last check: settings.json must still match the approval (or still be a regular file or missing).
+if ! pilotfish_check_approved_settings_target; then
+  exit 1
+fi
 mkdir -p "$CFG/agents"
 ```
 
-This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` exists but is a symlink, unreadable, or not a regular file, if `CLAUDE_CONFIG_DIR` is not absolute, if `$CFG/settings.json` exists (or is a symlink) but does not resolve to a readable regular file or has drifted from `PILOTFISH_APPROVED_SETTINGS_TARGET`, if an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file (or a retained `.absent` marker is non-empty or invalidly named), if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, if a baseline was only partially retired across the two backup folders, if `$CFG/settings.json` appears while creating an `.absent` marker, or if a required destination or temporary path collides, stop and do not change settings, agent files, or `CLAUDE.md`. If a source is removed while it is being backed up, the block keeps the copy that matched it and stops; run the block again. When `$CFG/settings.json` is a symlink to a readable regular file, the backup saves a regular non-symlink copy of its target's bytes and leaves the symlink untouched. A missing `$CFG/CLAUDE.md` requires no backup; on a fresh install with no `$CFG/settings.json` and no active baseline, the block records an empty `settings.json.pilotfish-<stamp>.absent` sentinel instead.
+This block must exit `0` before Steps 3.2–3.4 may begin. If `$CFG/CLAUDE.md` exists but is a symlink, unreadable, or not a regular file, if `CLAUDE_CONFIG_DIR` is not absolute, if `$CFG/settings.json` exists (or is a symlink) but does not resolve to a readable regular file or has drifted from `PILOTFISH_APPROVED_SETTINGS_TARGET`, if `$CFG/settings.json` is a symlink and `PILOTFISH_APPROVED_SETTINGS_TARGET` is unset, if an existing source or retained backup cannot be copied and read-back verified, if a retained backup is not a readable regular file (or a retained `.absent` marker is non-empty or invalidly named), if a copy already in `$CFG/pilotfish-backups/` differs from its original in `$CFG/backups/`, if a baseline was only partially retired across the two backup folders, if `$CFG/settings.json` appears while creating an `.absent` marker, or if a required destination or temporary path collides, stop and do not change settings, agent files, or `CLAUDE.md`. If a source is removed while it is being backed up, the block keeps the copy that matched it and stops; run the block again. When `$CFG/settings.json` is a symlink to a readable regular file, the backup saves a regular non-symlink copy of its target's bytes and leaves the symlink untouched. A missing `$CFG/CLAUDE.md` requires no backup; on a fresh install with no `$CFG/settings.json` and no active baseline, the block records an empty `settings.json.pilotfish-<stamp>.absent` sentinel instead.
 
 > **Note:** If `$CFG/settings.json` did not exist before a fresh install (fresh machine), Step 3.1 writes an empty sentinel `settings.json.pilotfish-<stamp>.absent` in `$CFG/pilotfish-backups/`. This marker prevents a rerun after Step 3.2 from mistaking pilotfish's new `settings.json` for a pre-install baseline, gives a future Uninstall evidence that the pre-install state had **no `model` key** (still confirmed with the user before removing `model`), and is retired to `settings.json.pilotfish-restored-<stamp>.absent` by Uninstall step 4. Also note in your final summary that `settings.json` was absent before install.
 
