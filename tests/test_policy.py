@@ -5686,6 +5686,14 @@ class PolicyContractTests(unittest.TestCase):
                 self.assertEqual(missing.returncode, 0, missing.stderr)
                 self.assertTrue((config / "agents").is_dir())
                 self.assertTrue(sentinel.exists())
+                absent_name = f"settings.json.pilotfish-{first_stamp}.absent"
+                absent_path = config / "pilotfish-backups" / absent_name
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [absent_name])
+                self.assertTrue(absent_path.is_file())
+                self.assertFalse(absent_path.is_symlink())
+                self.assertEqual(absent_path.stat().st_size, 0)
+                self.assertEqual(absent_path.read_bytes(), b"")
+                self.assertEqual(listing(config, ".pilotfish-*.tmp"), [])
 
             for utility, source, settings in (
                 ("cp", "settings.json", True),
@@ -5836,7 +5844,7 @@ class PolicyContractTests(unittest.TestCase):
 
             for folder in ("backups", "pilotfish-backups"):
                 for family, label in (("settings.json", "settings"), ("CLAUDE.md", "CLAUDE.md")):
-                    for retained_kind in ("directory", "dangling-symlink"):
+                    for retained_kind in ("directory", "dangling-symlink", "valid-symlink"):
                         with self.subTest(
                             invalid_retained=retained_kind, folder=folder, family=family
                         ):
@@ -5855,8 +5863,12 @@ class PolicyContractTests(unittest.TestCase):
                             invalid = config / folder / f"{family}.pilotfish-99999999-999999"
                             if retained_kind == "directory":
                                 invalid.mkdir()
-                            else:
+                            elif retained_kind == "dangling-symlink":
                                 invalid.symlink_to("missing-retained-backup")
+                            else:
+                                real_target = config.parent / "real-retained.txt"
+                                real_target.write_bytes(b"real\n")
+                                invalid.symlink_to(real_target)
                             failed, sentinel = run(config, first_stamp)
                             assert_stopped(failed, sentinel, config, original)
                             self.assertIn(
@@ -5963,6 +5975,363 @@ class PolicyContractTests(unittest.TestCase):
                 self.assertTrue(sentinel.exists())
                 self.assertEqual(listing(config, "settings.json.pilotfish-*"), [baseline_name])
 
+            for link_kind in ("relative-outside", "multi-hop"):
+                with self.subTest(case="first install with symlinked settings.json saves regular baseline", link_kind=link_kind):
+                    config, original = prepare(f"linked-fresh-{link_kind}", settings=False)
+                    dotfiles = config.parent / "dotfiles"
+                    dotfiles.mkdir()
+                    target = dotfiles / "settings.json"
+                    target_bytes = b'{"model":"sonnet","custom":true}\n'
+                    target.write_bytes(target_bytes)
+                    link_path = config / "settings.json"
+                    if link_kind == "relative-outside":
+                        raw_target = "../dotfiles/settings.json"
+                        link_path.symlink_to(raw_target)
+                    else:
+                        hop = config.parent / "hop-settings.json"
+                        hop.symlink_to(target)
+                        raw_target = "../hop-settings.json"
+                        link_path.symlink_to(raw_target)
+                    completed, sentinel = run(config, first_stamp)
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertTrue(sentinel.exists())
+                    backup_name = f"settings.json.pilotfish-{first_stamp}"
+                    backup = config / "pilotfish-backups" / backup_name
+                    self.assertEqual(listing(config, "settings.json.pilotfish-*"), [backup_name])
+                    self.assertTrue(backup.is_file())
+                    self.assertFalse(backup.is_symlink())
+                    self.assertEqual(backup.read_bytes(), target_bytes)
+                    self.assertTrue(link_path.is_symlink())
+                    self.assertEqual(os.readlink(link_path), raw_target)
+                    self.assertEqual(target.read_bytes(), target_bytes)
+
+            with self.subTest(case="symlinked settings.json target removed before final cmp keeps backup"):
+                config, original = prepare("linked-target-removed", settings=False)
+                target = config.parent / "dotfiles-settings.json"
+                target_bytes = b'{"model":"sonnet"}\n'
+                target.write_bytes(target_bytes)
+                link_path = config / "settings.json"
+                link_path.symlink_to(target)
+                published = config / "pilotfish-backups" / f"settings.json.pilotfish-{first_stamp}"
+                fake_cmp = config.parent / "fake-bin" / "cmp"
+                fake_cmp.write_text(
+                    "#!/bin/sh\n"
+                    "for last; do :; done\n"
+                    f"if [ \"$last\" = '{published}' ]; then rm -f '{target}'; fi\n"
+                    'exec /usr/bin/cmp "$@"\n',
+                    encoding="utf-8",
+                )
+                fake_cmp.chmod(0o755)
+                swept, sentinel = run(config, first_stamp)
+                self.assertNotEqual(swept.returncode, 0)
+                self.assertFalse(sentinel.exists())
+                self.assertFalse((config / "agents").exists())
+                self.assertEqual(listing(config, ".pilotfish-*.tmp"), [])
+                self.assertIn(b"was removed during its backup", swept.stderr)
+                self.assertFalse(target.exists())
+                self.assertTrue(link_path.is_symlink())
+                self.assertTrue(published.is_file())
+                self.assertFalse(published.is_symlink())
+                self.assertEqual(published.read_bytes(), target_bytes)
+                self.assertEqual((config / "CLAUDE.md").read_bytes(), original["CLAUDE.md"])
+
+            for install_mode in ("fresh", "upgrade"):
+                for bad_kind in ("dangling", "directory", "unreadable"):
+                    with self.subTest(
+                        case="bad symlinked settings.json stops before backup or migration",
+                        mode=install_mode,
+                        kind=bad_kind,
+                    ):
+                        if bad_kind == "unreadable" and os.geteuid() == 0:
+                            self.skipTest("root can read a mode-000 file")
+                        baseline_name = f"settings.json.pilotfish-{legacy_stamp}"
+                        config, original = prepare(
+                            f"bad-linked-settings-{install_mode}-{bad_kind}",
+                            settings=False,
+                            claude=markers if install_mode == "upgrade" else b"user policy\n",
+                            legacy={legacy_claude: b"old policy\n"},
+                            current={baseline_name: pristine} if install_mode == "upgrade" else None,
+                        )
+                        link_path = config / "settings.json"
+                        unreadable_target: Path | None = None
+                        if bad_kind == "dangling":
+                            link_path.symlink_to("../missing-settings.json")
+                        elif bad_kind == "directory":
+                            target_dir = config.parent / "settings-dir"
+                            target_dir.mkdir()
+                            link_path.symlink_to(target_dir)
+                        else:
+                            unreadable_target = config.parent / "unreadable-settings.json"
+                            unreadable_target.write_bytes(b'{"model":"sonnet"}\n')
+                            unreadable_target.chmod(0)
+                            link_path.symlink_to(unreadable_target)
+                        try:
+                            stopped, sentinel = run(config, first_stamp)
+                        finally:
+                            if unreadable_target is not None:
+                                unreadable_target.chmod(0o644)
+                        assert_stopped(stopped, sentinel, config, original)
+                        self.assertIn(
+                            b"settings.json must be a readable regular file (or a symlink to one)",
+                            stopped.stderr,
+                        )
+                        self.assertFalse((config / "pilotfish-backups" / legacy_claude).exists())
+                        self.assertEqual(listing(config, f"*{first_stamp}*"), [])
+
+            with self.subTest(case="absent sentinel blocks rerun after Step 3.2 without pilotfish markers"):
+                config, _ = prepare("absent-rerun-after-step32", settings=False)
+                first_run, sentinel = run(config, first_stamp)
+                self.assertEqual(first_run.returncode, 0, first_run.stderr)
+                self.assertTrue(sentinel.exists())
+                absent_name = f"settings.json.pilotfish-{first_stamp}.absent"
+                absent_path = config / "pilotfish-backups" / absent_name
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [absent_name])
+                self.assertEqual(absent_path.read_bytes(), b"")
+                # Step 3.2 creates settings.json, then run stops before Step 3.4 adds markers.
+                (config / "settings.json").write_bytes(b'{"model":"opus"}\n')
+                rerun, sentinel = run(config, second_stamp)
+                self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [absent_name])
+
+            with self.subTest(case="upgrade with missing settings.json writes no absent marker"):
+                config, original = prepare("upgrade-missing-settings", settings=False, claude=markers)
+                upgraded, sentinel = run(config, first_stamp)
+                self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                self.assertEqual(
+                    listing(config, "CLAUDE.md.pilotfish-*"),
+                    [f"CLAUDE.md.pilotfish-{first_stamp}"],
+                )
+                self.assertEqual((config / "CLAUDE.md").read_bytes(), original["CLAUDE.md"])
+
+            with self.subTest(case="pre-existing valid absent marker at same stamp is idempotent"):
+                absent_name = f"settings.json.pilotfish-{first_stamp}.absent"
+                config, _ = prepare(
+                    "preexisting-absent-same-stamp",
+                    settings=False,
+                    current={absent_name: b""},
+                )
+                absent_path = config / "pilotfish-backups" / absent_name
+                old = 1_000_000_000
+                os.utime(absent_path, (old, old))
+                rerun, sentinel = run(config, first_stamp)
+                self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [absent_name])
+                self.assertEqual(absent_path.read_bytes(), b"")
+                self.assertEqual(int(absent_path.stat().st_mtime), old)
+
+            for folder in ("pilotfish-backups", "backups"):
+                for case_name, filename, kind, expected_err in (
+                    (
+                        "non-empty-active",
+                        f"settings.json.pilotfish-{legacy_stamp}.absent",
+                        "non-empty",
+                        b"absence marker must be empty",
+                    ),
+                    (
+                        "non-empty-restored",
+                        f"settings.json.pilotfish-restored-{legacy_stamp}.absent",
+                        "non-empty",
+                        b"absence marker must be empty",
+                    ),
+                    (
+                        "unreadable",
+                        f"settings.json.pilotfish-{legacy_stamp}.absent",
+                        "unreadable",
+                        b"must be a readable regular file",
+                    ),
+                    (
+                        "symlink",
+                        f"settings.json.pilotfish-{legacy_stamp}.absent",
+                        "symlink",
+                        b"must be a readable regular file",
+                    ),
+                    (
+                        "directory",
+                        f"settings.json.pilotfish-{legacy_stamp}.absent",
+                        "directory",
+                        b"must be a readable regular file",
+                    ),
+                    (
+                        "upgrade-absent",
+                        f"settings.json.pilotfish-upgrade-{legacy_stamp}.absent",
+                        "empty",
+                        b"invalid retained absence marker",
+                    ),
+                    (
+                        "claude-absent",
+                        f"CLAUDE.md.pilotfish-{legacy_stamp}.absent",
+                        "empty",
+                        b"invalid retained absence marker",
+                    ),
+                ):
+                    with self.subTest(
+                        case="invalid absent marker fails closed in Step 3.1",
+                        folder=folder,
+                        kind=case_name,
+                    ):
+                        if kind == "unreadable" and os.geteuid() == 0:
+                            self.skipTest("root can read a mode-000 file")
+                        config, original = prepare(
+                            f"bad-absent-{folder}-{case_name}",
+                            settings=False,
+                            legacy={legacy_claude: b"old policy\n"} if folder == "pilotfish-backups" else None,
+                        )
+                        target_folder = config / folder
+                        target_folder.mkdir(exist_ok=True)
+                        bad_path = target_folder / filename
+                        if kind == "non-empty":
+                            bad_path.write_bytes(b"corrupt\n")
+                        elif kind == "empty":
+                            bad_path.write_bytes(b"")
+                        elif kind == "unreadable":
+                            bad_path.write_bytes(b"")
+                            bad_path.chmod(0)
+                        elif kind == "symlink":
+                            empty_target = config.parent / "empty-target"
+                            empty_target.write_bytes(b"")
+                            bad_path.symlink_to(empty_target)
+                        elif kind == "directory":
+                            bad_path.mkdir()
+                        try:
+                            stopped, sentinel = run(config, first_stamp)
+                        finally:
+                            if kind == "unreadable":
+                                bad_path.chmod(0o644)
+                        assert_stopped(stopped, sentinel, config, original)
+                        self.assertIn(expected_err, stopped.stderr)
+                        self.assertEqual(listing(config, f"*{first_stamp}*"), [])
+                        self.assertFalse((config / "pilotfish-backups" / legacy_claude).exists())
+
+            for temp_kind in ("regular", "dangling-symlink"):
+                with self.subTest(
+                    case="pre-existing absent temp path stops before CLAUDE.md backup",
+                    temp_kind=temp_kind,
+                ):
+                    config, original = prepare(f"absent-temp-collision-{temp_kind}", settings=False)
+                    temp = (
+                        config
+                        / "pilotfish-backups"
+                        / f".pilotfish-settings-absent-{first_stamp}.tmp"
+                    )
+                    temp.parent.mkdir()
+                    if temp_kind == "regular":
+                        temp.write_bytes(b"stale\n")
+                    else:
+                        temp.symlink_to("missing-absent-temp")
+                    stopped, sentinel = run(config, first_stamp)
+                    self.assertNotEqual(stopped.returncode, 0)
+                    self.assertIn(b"absence marker temporary path already exists", stopped.stderr)
+                    self.assertFalse(sentinel.exists())
+                    self.assertFalse((config / "agents").exists())
+                    self.assertEqual(listing(config, "CLAUDE.md.pilotfish-*"), [])
+                    self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                    self.assertTrue(temp.exists() or temp.is_symlink())
+                    self.assertEqual((config / "CLAUDE.md").read_bytes(), original["CLAUDE.md"])
+
+            with self.subTest(case="concurrent absent destination created during CLAUDE.md backup stops before mv"):
+                config, original = prepare("absent-concurrent-dest", settings=False)
+                dest = config / "pilotfish-backups" / f"settings.json.pilotfish-{first_stamp}.absent"
+                fake_cp = config.parent / "fake-bin" / "cp"
+                fake_cp.write_text(
+                    "#!/bin/sh\n"
+                    '/bin/cp "$@" || exit $?\n'
+                    f"printf '%s\\n' concurrent-dest > '{dest}'\n",
+                    encoding="utf-8",
+                )
+                fake_cp.chmod(0o755)
+                stopped, sentinel = run(config, first_stamp)
+                assert_stopped(stopped, sentinel, config, original)
+                self.assertIn(b"absence marker destination already exists", stopped.stderr)
+                self.assertEqual(dest.read_bytes(), b"concurrent-dest\n")
+
+            with self.subTest(case="mv failure on absent marker cleans up temp"):
+                config, original = prepare("absent-mv-fail", settings=False)
+                absent_temp = (
+                    config
+                    / "pilotfish-backups"
+                    / f".pilotfish-settings-absent-{first_stamp}.tmp"
+                )
+                fake_mv = config.parent / "fake-bin" / "mv"
+                fake_mv.write_text(
+                    "#!/bin/sh\n"
+                    f"if [ \"$1\" = '{absent_temp}' ]; then exit 71; fi\n"
+                    'exec /bin/mv "$@"\n',
+                    encoding="utf-8",
+                )
+                fake_mv.chmod(0o755)
+                stopped, sentinel = run(config, first_stamp)
+                assert_stopped(stopped, sentinel, config, original)
+                self.assertIn(b"absence marker publication failed", stopped.stderr)
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+
+            for moment in ("during-claude-backup", "during-absent-mv"):
+                with self.subTest(
+                    case="concurrent settings.json appearance prevents absent publication",
+                    moment=moment,
+                ):
+                    config, original = prepare(f"absent-concurrent-settings-{moment}", settings=False)
+                    settings_path = config / "settings.json"
+                    if moment == "during-claude-backup":
+                        fake_tool = config.parent / "fake-bin" / "cp"
+                        fake_tool.write_text(
+                            "#!/bin/sh\n"
+                            '/bin/cp "$@" || exit $?\n'
+                            f"printf '%s\\n' '{{\"model\":\"concurrent\"}}' > '{settings_path}'\n",
+                            encoding="utf-8",
+                        )
+                    else:
+                        absent_temp = (
+                            config
+                            / "pilotfish-backups"
+                            / f".pilotfish-settings-absent-{first_stamp}.tmp"
+                        )
+                        fake_tool = config.parent / "fake-bin" / "mv"
+                        fake_tool.write_text(
+                            "#!/bin/sh\n"
+                            '/bin/mv "$@" || exit $?\n'
+                            f"if [ \"$1\" = '{absent_temp}' ]; then\n"
+                            f"  printf '%s\\n' '{{\"model\":\"concurrent\"}}' > '{settings_path}'\n"
+                            "fi\n",
+                            encoding="utf-8",
+                        )
+                    fake_tool.chmod(0o755)
+                    stopped, sentinel = run(config, first_stamp)
+                    self.assertNotEqual(stopped.returncode, 0)
+                    self.assertFalse(sentinel.exists())
+                    self.assertFalse((config / "agents").exists())
+                    self.assertIn(b"appeared during absence marker creation", stopped.stderr)
+                    self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
+                    self.assertEqual(listing(config, ".pilotfish-*.tmp"), [])
+                    self.assertEqual((config / "CLAUDE.md").read_bytes(), original["CLAUDE.md"])
+
+            for bad_cfg in (".claude", "-P"):
+                with self.subTest(case="non-absolute CLAUDE_CONFIG_DIR fails closed in Step 3.1", cfg=bad_cfg):
+                    workdir = base / f"non-abs-install-{bad_cfg.strip('.-')}"
+                    workdir.mkdir()
+                    fake_bin = workdir / "fake-bin"
+                    fake_bin.mkdir()
+                    write_fake_date(fake_bin, first_stamp)
+                    before = sorted(p.name for p in workdir.iterdir())
+                    completed = subprocess.run(
+                        ["/bin/sh", "-c", script],
+                        cwd=workdir,
+                        env={
+                            "CLAUDE_CONFIG_DIR": bad_cfg,
+                            "HOME": str(workdir / "home"),
+                            "PATH": f"{fake_bin}:/usr/bin:/bin",
+                        },
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+                    self.assertNotEqual(completed.returncode, 0)
+                    self.assertIn(b"CLAUDE_CONFIG_DIR must be absolute", completed.stderr)
+                    self.assertEqual(sorted(p.name for p in workdir.iterdir()), before)
+
             with self.subTest(case="temporary path collision"):
                 config, original = prepare("temp-collision")
                 temp = config / "pilotfish-backups" / f".pilotfish-settings-{first_stamp}.tmp"
@@ -5985,6 +6354,7 @@ class PolicyContractTests(unittest.TestCase):
                 collided, sentinel = run(config, first_stamp)
                 assert_stopped(collided, sentinel, config, original)
                 self.assertIn(b"backup destination already exists", collided.stderr)
+                self.assertEqual(listing(config, "settings.json.pilotfish-*"), [])
                 self.assertEqual(
                     (config / "pilotfish-backups" / collision_name).read_bytes(),
                     b"existing\n",
@@ -5992,16 +6362,58 @@ class PolicyContractTests(unittest.TestCase):
 
         with self.subTest(case="static runbook text"):
             self.assertNotIn("cp -p", script)
+            step1 = installer[installer.index("## Step 1") : installer.index("## Step 2")]
+            step2 = installer[installer.index("## Step 2") : installer.index("## Step 3")]
+            step32 = installer[installer.index("### 3.2") : installer.index("### 3.3")]
+            step4 = installer[installer.index("## Step 4") : installer.index("## Uninstall")]
             uninstall = installer[installer.index("## Uninstall") :]
+
+            # Step 1 symlink preflight & writability
+            self.assertIn("resolve the full symlink chain to its canonical target path", step1)
+            self.assertIn("without printing raw contents", step1)
+            self.assertIn('`[ -w "$CANONICAL_TARGET" ]`', step1)
+            self.assertIn("lies outside `$CFG`", step1)
+
+            # Step 2 approval disclosure
+            self.assertIn("canonical resolved target path", step2)
+            self.assertIn("outside `$CFG`", step2)
+            self.assertIn("preserve the symlink and edit the resolved target in place", step2)
+
+            # Step 3.1 script & notes
+            self.assertIn("CLAUDE_CONFIG_DIR must be absolute", script)
+            self.assertEqual(script.count("allow-symlink"), 3)  # case arm, post-publish guard, settings.json call
             self.assertIn("Never restore from a `settings.json.pilotfish-upgrade-*` backup", uninstall)
             self.assertIn("get confirmation", uninstall)
             self.assertIn("the pre-install value is unknown", uninstall)
             self.assertNotIn("If no baseline backup exists, or", uninstall)
             self.assertNotIn("knows to *remove* the key", installer)
-            self.assertIn("this record is the evidence for answering *remove*", installer)
+            self.assertIn("settings.json.pilotfish-<stamp>.absent", installer)
+            self.assertIn("gives a future Uninstall evidence that the pre-install state had **no `model` key**", installer)
+            self.assertIn("settings.json.pilotfish-restored-<stamp>.absent", installer)
             stop_rule = installer[installer.index("This block must exit `0`") :].split("\n\n", 1)[0]
             self.assertIn("If `$CFG/CLAUDE.md` exists but is a symlink, unreadable", stop_rule)
+            self.assertIn("`$CFG/settings.json` exists (or is a symlink)", stop_rule)
+            self.assertIn("`.absent`", stop_rule)
             self.assertIn("`$CFG/pilotfish-backups/`", uninstall)
+
+            # Step 3.2 symlink in-place edit rules
+            self.assertIn("re-verify immediately before editing", step32)
+            self.assertIn("preserve the symlink and edit the resolved canonical target in place", step32.lower())
+            self.assertIn("never rename or move a new regular file over `$CFG/settings.json`", step32)
+            self.assertIn('`jq ... "$TARGET" > "$TARGET"`', step32)
+            self.assertIn("`jq empty`", step32)
+
+            # Step 4 verify rules
+            self.assertIn("Step-2-approved canonical symlink target", step4)
+            self.assertIn('`[ -L "$CFG/settings.json" ]`', step4)
+            self.assertIn("unchanged raw link target", step4)
+
+            # Uninstall Step 3 & Step 4 rules
+            self.assertIn("verify it is empty (`0` bytes)", uninstall)
+            self.assertIn("share the oldest timestamp", uninstall)
+            self.assertIn("not valid JSON", uninstall)
+            self.assertIn("disclose both `$CFG/settings.json` and its canonical resolved target path", uninstall)
+            self.assertIn("settings.json.pilotfish-restored-<stamp>.absent", uninstall)
 
     def test_uninstall_marks_used_baselines_so_reinstall_saves_a_new_one(self) -> None:
         installer = (ROOT / "install/AGENT-INSTALL.md").read_text(encoding="utf-8")
@@ -6011,6 +6423,8 @@ class PolicyContractTests(unittest.TestCase):
         self.assertEqual(len(install_blocks), 1)
         self.assertEqual(len(mark_blocks), 1)
         install, mark = install_blocks[0], mark_blocks[0]
+        self.assertNotIn("|| true", mark)
+        self.assertNotIn("2>/dev/null", mark)
         uninstall = installer[installer.index("## Uninstall") :]
         self.assertIn(mark, uninstall)
         self.assertIn("whatever the user chose there", uninstall)
@@ -6166,6 +6580,191 @@ class PolicyContractTests(unittest.TestCase):
                         (config / "pilotfish-backups" / f"settings.json.pilotfish-{second_stamp}").read_bytes(),
                         b'{"model":"haiku"}\n',
                     )
+
+            for reinstall_with_settings in (True, False):
+                with self.subTest(
+                    case="absent marker retires on uninstall and reinstall records fresh state",
+                    reinstall_with_settings=reinstall_with_settings,
+                ):
+                    config = prepare(f"absent-retire-reinstall-{reinstall_with_settings}")
+                    backups = config / "pilotfish-backups"
+                    (config / "CLAUDE.md").write_bytes(b"user policy\n")
+                    installed = run(config, install, first_stamp)
+                    self.assertEqual(installed.returncode, 0, installed.stderr)
+                    absent_first = f"settings.json.pilotfish-{first_stamp}.absent"
+                    restored_absent = f"settings.json.pilotfish-restored-{first_stamp}.absent"
+                    self.assertEqual(settings_backups(backups), [absent_first])
+                    self.assertEqual((backups / absent_first).read_bytes(), b"")
+                    marked = run(config, mark)
+                    self.assertEqual(marked.returncode, 0, marked.stderr)
+                    self.assertEqual(settings_backups(backups), [restored_absent])
+                    self.assertEqual((backups / restored_absent).read_bytes(), b"")
+                    if reinstall_with_settings:
+                        (config / "settings.json").write_bytes(b'{"model":"haiku"}\n')
+                        reinstalled = run(config, install, second_stamp)
+                        self.assertEqual(reinstalled.returncode, 0, reinstalled.stderr)
+                        self.assertEqual(
+                            settings_backups(backups),
+                            [f"settings.json.pilotfish-{second_stamp}", restored_absent],
+                        )
+                        self.assertEqual(
+                            (backups / f"settings.json.pilotfish-{second_stamp}").read_bytes(),
+                            b'{"model":"haiku"}\n',
+                        )
+                    else:
+                        reinstalled = run(config, install, second_stamp)
+                        self.assertEqual(reinstalled.returncode, 0, reinstalled.stderr)
+                        absent_second = f"settings.json.pilotfish-{second_stamp}.absent"
+                        self.assertEqual(
+                            settings_backups(backups),
+                            [absent_second, restored_absent],
+                        )
+                        self.assertEqual((backups / absent_second).read_bytes(), b"")
+
+            legacy_absent = "settings.json.pilotfish-00000000-000000.absent"
+            restored_legacy_absent = "settings.json.pilotfish-restored-00000000-000000.absent"
+            for direction, new_name, old_name, expected_msg in (
+                (
+                    "new-retired-old-active",
+                    restored_legacy_absent,
+                    legacy_absent,
+                    b"was already retired at",
+                ),
+                (
+                    "old-retired-new-active",
+                    legacy_absent,
+                    restored_legacy_absent,
+                    b"was retired while",
+                ),
+            ):
+                with self.subTest(
+                    case="partial absent retirement across folders stops until Uninstall step 4 finishes",
+                    direction=direction,
+                ):
+                    config = prepare(f"partial-absent-retire-{direction}")
+                    (config / "CLAUDE.md").write_bytes(b"user policy\n")
+                    (config / "pilotfish-backups" / new_name).write_bytes(b"")
+                    (config / "backups" / old_name).write_bytes(b"")
+                    stopped = run(config, install, second_stamp)
+                    self.assertNotEqual(stopped.returncode, 0)
+                    self.assertIn(expected_msg, stopped.stderr)
+                    self.assertIn(b"finish Uninstall step 4", stopped.stderr)
+                    self.assertEqual(settings_backups(config / "pilotfish-backups"), [new_name])
+                    self.assertEqual(settings_backups(config / "backups"), [old_name])
+                    finished = run(config, mark)
+                    self.assertEqual(finished.returncode, 0, finished.stderr)
+                    self.assertEqual(
+                        settings_backups(config / "pilotfish-backups"), [restored_legacy_absent]
+                    )
+                    self.assertEqual(
+                        settings_backups(config / "backups"), [restored_legacy_absent]
+                    )
+                    reinstalled = run(config, install, second_stamp)
+                    self.assertEqual(reinstalled.returncode, 0, reinstalled.stderr)
+                    self.assertEqual(
+                        settings_backups(config / "pilotfish-backups"),
+                        [f"settings.json.pilotfish-{second_stamp}.absent", restored_legacy_absent],
+                    )
+
+            for invalid_case, bad_name, kind, expected_err in (
+                (
+                    "non-empty-absent",
+                    f"settings.json.pilotfish-{second_stamp}.absent",
+                    "non-empty",
+                    b"baseline absence marker must be empty",
+                ),
+                (
+                    "symlink-absent",
+                    f"settings.json.pilotfish-{second_stamp}.absent",
+                    "symlink",
+                    b"baseline must be a readable regular file",
+                ),
+                (
+                    "directory-absent",
+                    f"settings.json.pilotfish-{second_stamp}.absent",
+                    "directory",
+                    b"baseline must be a readable regular file",
+                ),
+                (
+                    "unreadable-absent",
+                    f"settings.json.pilotfish-{second_stamp}.absent",
+                    "unreadable",
+                    b"baseline must be a readable regular file",
+                ),
+                (
+                    "symlink-regular",
+                    f"settings.json.pilotfish-{second_stamp}",
+                    "symlink",
+                    b"baseline must be a readable regular file",
+                ),
+                (
+                    "directory-regular",
+                    f"settings.json.pilotfish-{second_stamp}",
+                    "directory",
+                    b"baseline must be a readable regular file",
+                ),
+                (
+                    "unreadable-regular",
+                    f"settings.json.pilotfish-{second_stamp}",
+                    "unreadable",
+                    b"baseline must be a readable regular file",
+                ),
+            ):
+                with self.subTest(
+                    case="invalid baseline or absent marker in Uninstall step 4 renames nothing",
+                    invalid_case=invalid_case,
+                ):
+                    if kind == "unreadable" and os.geteuid() == 0:
+                        self.skipTest("root can read a mode-000 file")
+                    config = prepare(f"mark-invalid-{invalid_case}")
+                    # Valid baseline in pilotfish-backups must NOT be renamed when backups has an invalid one.
+                    (config / "pilotfish-backups" / legacy).write_bytes(b'{"model":"pristine"}\n')
+                    bad_path = config / "backups" / bad_name
+                    if kind == "non-empty":
+                        bad_path.write_bytes(b"corrupt\n")
+                    elif kind == "symlink":
+                        empty_target = config.parent / "target-file"
+                        empty_target.write_bytes(b"")
+                        bad_path.symlink_to(empty_target)
+                    elif kind == "directory":
+                        bad_path.mkdir()
+                    elif kind == "unreadable":
+                        bad_path.write_bytes(b"")
+                        bad_path.chmod(0)
+                    try:
+                        failed = run(config, mark)
+                    finally:
+                        if kind == "unreadable":
+                            bad_path.chmod(0o644)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertIn(expected_err, failed.stderr)
+                    self.assertIn(b"nothing was renamed", failed.stderr)
+                    self.assertEqual(settings_backups(config / "pilotfish-backups"), [legacy])
+                    self.assertEqual(settings_backups(config / "backups"), [bad_name])
+
+            for bad_cfg in (".claude", "-P"):
+                with self.subTest(
+                    case="non-absolute CLAUDE_CONFIG_DIR fails closed in Uninstall step 4",
+                    cfg=bad_cfg,
+                ):
+                    workdir = base / f"non-abs-uninstall-{bad_cfg.strip('.-')}"
+                    workdir.mkdir()
+                    before = sorted(p.name for p in workdir.iterdir())
+                    completed = subprocess.run(
+                        ["/bin/sh", "-c", mark],
+                        cwd=workdir,
+                        env={
+                            "CLAUDE_CONFIG_DIR": bad_cfg,
+                            "HOME": str(workdir / "home"),
+                            "PATH": "/usr/bin:/bin",
+                        },
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+                    self.assertNotEqual(completed.returncode, 0)
+                    self.assertIn(b"CLAUDE_CONFIG_DIR must be absolute", completed.stderr)
+                    self.assertEqual(sorted(p.name for p in workdir.iterdir()), before)
 
     def test_fresh_install_defaults_to_opus_with_sonnet_fallback(self) -> None:
         settings = json.loads(
