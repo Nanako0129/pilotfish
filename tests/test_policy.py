@@ -70,6 +70,45 @@ READINESS_REPLACEMENTS = {
         b" unrelated downstream slices do not block approval; shared blockers",
     ),
 }
+# Optional pdd-kit composition (inserted after line 13) and anti-whack-a-mole
+# convergence clauses (appended to gated lines 17, 44 and 49). None of these
+# clauses have run a paid behavioral Gate yet.
+PDD_INSERTED_INDEX = 13  # 0-based index where the new line 14 is inserted
+PDD_INSERTED_LINE = (
+    b"- Listed `pdd-kit` (`pdd-kit-manual`/`pdd-plan`/`pdd-prove`) + formal-verification"
+    b" request or critical state-machine/protocol/invariant/serialization core \xe2\x86\x92"
+    b" compose; never search/install if absent. First `explore_then_plan` turn stays"
+    b" read-only until user authorizes PDD spec authoring; authorized `pdd-plan`"
+    b" spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only),"
+    b" production bodies/proofs await approval. Cross-family PDD adversaries exempt"
+    b" named-role routing strictly for spec/proof attack, keeping leaf/approval gates."
+    b" Full `pdd-prove` (checker + mutation + both adversaries + `trust-gate`) covers"
+    b" proven scope; `verifier` audits trusted assumptions, integration, out-of-spec"
+    b" paths\xe2\x80\x94raw prover exit 0 never substitutes. Spec defects return to Plan;"
+    b" never weaken approved specs."
+)
+PDD_CONVERGENCE_REPLACEMENTS = {
+    17: (
+        b"Plan-review units use fresh `plan-verifier`; main owns revisions/synthesis.",
+        b"Plan-review units use fresh `plan-verifier`; main owns revisions/synthesis."
+        b" Stateful/protocol/script/migration Plans also state invariants/frame (what"
+        b" stays unchanged), failure/interruption recovery, single source of truth"
+        b" (no duplicated rules), explicit trusted assumptions/out-of-scope.",
+    ),
+    44: (
+        b"unless P0/P1, security-relevant, or introduced P2 regression.",
+        b"unless P0/P1, security-relevant, or introduced P2 regression."
+        b" Fixed blockers add regression tests covering valid + refuted paths.",
+    ),
+    49: (
+        b"continue unrelated approved slices only when risk is not cross-cutting.",
+        b"continue unrelated approved slices only when risk is not cross-cutting."
+        b" Majority self-inflicted findings or repeated churn on duplicated rules/file"
+        b" pairs stops point-fixing: run one whole-surface structural reconciliation"
+        b" pass plus regression test before next push/reverify; spec defects return"
+        b" to Plan rather than weakening specs.",
+    ),
+}
 
 
 def normalize_version_marker(payload: bytes) -> bytes:
@@ -91,17 +130,24 @@ class PolicyContractTests(unittest.TestCase):
     def assert_only_declared_lines_changed(self, gated: bytes, live: bytes) -> None:
         gated_lines = normalize_version_marker(gated).split(b"\n")
         live_lines = normalize_version_marker(live).split(b"\n")
-        self.assertEqual(len(gated_lines), len(live_lines))
-        index = EFFORT_LINE - 1
-        for number, (old, new) in enumerate(zip(gated_lines, live_lines), 1):
-            for table in (POST_GATE_REPLACEMENTS, READINESS_REPLACEMENTS):
+        expected_lines: list[bytes] = []
+        for number, old in enumerate(gated_lines, 1):
+            for table in (
+                POST_GATE_REPLACEMENTS,
+                READINESS_REPLACEMENTS,
+                PDD_CONVERGENCE_REPLACEMENTS,
+            ):
                 if number in table:
                     before, after = table[number]
                     self.assertEqual(old.count(before), 1, f"line {number} gated text")
                     old = old.replace(before, after)
-            if number != EFFORT_LINE:
-                self.assertEqual(old, new, f"line {number} drifted from the gated policy")
-        self.assertEqual(live_lines[index], gated_lines[index] + EFFORT_CLAUSE)
+            if number == EFFORT_LINE:
+                old = old + EFFORT_CLAUSE
+            expected_lines.append(old)
+        expected_lines.insert(PDD_INSERTED_INDEX, PDD_INSERTED_LINE)
+        self.assertEqual(len(expected_lines), len(live_lines))
+        for number, (expected, actual) in enumerate(zip(expected_lines, live_lines), 1):
+            self.assertEqual(expected, actual, f"line {number} drifted from the gated policy")
 
     def test_spontaneous_dispatch_classifier_separates_child_tools(self) -> None:
         events = [
@@ -3154,7 +3200,7 @@ class PolicyContractTests(unittest.TestCase):
         )
         self.assertEqual(
             runtime["release_candidate_agents_json_delta_from_final_gate"],
-            "executor role model changed opus to sonnet (issue #18, tier-collapse fix); plan-verifier and verifier prompts carry current blocker, primary-flow fallback, and bounded-recheck contracts; since the issue #29 recovery Gate payload, security-executor effort changed high to medium and both prompts dropped one sentence each (scout's line-count cap, security-executor's high-effort and classifier rationale); scout ran on sonnet in v1.4.2 and is back on the Gate payload's haiku alias after the benchmarks/scout-haiku-probe accuracy probe, but that alias now resolves to claude-haiku-5-5, which no behavioral Gate has run; these deltas passed no behavioral Gate, only a live per-subagent model-resolution check (pilotfish:scout child messages on claude-haiku-5-5, Claude Code 2.1.294) with effort unobserved, and the mechanical, bug, routine and schema cells were not rerun on this payload; after v1.5.0 the verifier prompt rates a wording/count mismatch with no behavioral effect P3 unless users rely on the mismatched text, and every other unmet required acceptance condition P0-P2, the first checked by one old-versus-new observation in benchmarks/plan-review-scope rather than a full Gate and the second by one observation on which the previous wording returned the same REFUTED; CONFIRMED is then defined to admit only that P3 exception as a shortfall, which no cell distinguishes from the earlier definition; one sentence then states that REFUTED takes precedence when a reproducible P0-P2 blocker coexists with met conditions, on which the verifier at 5ba7ee0 returned the same REFUTED in two single observations, so no cell distinguishes it either",
+            "executor role model changed opus to sonnet (issue #18, tier-collapse fix); plan-verifier and verifier prompts carry current blocker, primary-flow fallback, and bounded-recheck contracts; since the issue #29 recovery Gate payload, security-executor effort changed high to medium and both prompts dropped one sentence each (scout's line-count cap, security-executor's high-effort and classifier rationale); scout ran on sonnet in v1.4.2 and is back on the Gate payload's haiku alias after the benchmarks/scout-haiku-probe accuracy probe, but that alias now resolves to claude-haiku-5-5, which no behavioral Gate has run; these deltas passed no behavioral Gate, only a live per-subagent model-resolution check (pilotfish:scout child messages on claude-haiku-5-5, Claude Code 2.1.294) with effort unobserved, and the mechanical, bug, routine and schema cells were not rerun on this payload; after v1.5.0 the verifier prompt rates a wording/count mismatch with no behavioral effect P3 unless users rely on the mismatched text, and every other unmet required acceptance condition P0-P2, the first checked by one old-versus-new observation in benchmarks/plan-review-scope rather than a full Gate and the second by one observation on which the previous wording returned the same REFUTED; CONFIRMED is then defined to admit only that P3 exception as a shortfall, which no cell distinguishes from the earlier definition; one sentence then states that REFUTED takes precedence when a reproducible P0-P2 blocker coexists with met conditions, on which the verifier at 5ba7ee0 returned the same REFUTED in two single observations, so no cell distinguishes it either; plan-verifier adds one ungated sentence challenging missing invariants/frame conditions, failure/interruption recovery, duplicated rules, and unstated trusted assumptions on stateful/protocol/script/migration units",
         )
         final_policy = (gate / runtime["final_gate_snapshot_policy"]).read_bytes()
         self.assertEqual(
@@ -6726,6 +6772,54 @@ class PolicyContractTests(unittest.TestCase):
             policy.index("After shape selection, inspect available skills"),
             policy.index("small/local/stable work"),
         )
+
+    def test_pdd_compatibility_and_convergence_contracts(self) -> None:
+        policy = (ROOT / "templates/claude-md.orchestration.md").read_text(
+            encoding="utf-8"
+        )
+        for phrase in (
+            "Listed `pdd-kit` (`pdd-kit-manual`/`pdd-plan`/`pdd-prove`)",
+            "never search/install if absent",
+            "First `explore_then_plan` turn stays read-only until user authorizes PDD spec authoring",
+            "authorized `pdd-plan` spec/stub/SPOT/plan writes are planning work (`plan only` writes docs only)",
+            "production bodies/proofs await approval",
+            "Cross-family PDD adversaries exempt named-role routing strictly for spec/proof attack, keeping leaf/approval gates",
+            "Full `pdd-prove` (checker + mutation + both adversaries + `trust-gate`) covers proven scope",
+            "`verifier` audits trusted assumptions, integration, out-of-spec paths—raw prover exit 0 never substitutes",
+            "Spec defects return to Plan; never weaken approved specs",
+            "invariants/frame (what stays unchanged), failure/interruption recovery, single source of truth (no duplicated rules), explicit trusted assumptions/out-of-scope",
+            "Fixed blockers add regression tests covering valid + refuted paths",
+            "Majority self-inflicted findings or repeated churn on duplicated rules/file pairs stops point-fixing",
+            "whole-surface structural reconciliation pass plus regression test before next push/reverify",
+        ):
+            self.assertIn(phrase, policy)
+
+        for rel in (
+            "templates/agents/plan-verifier.md",
+            "plugin/agents/plan-verifier.md",
+            "plugin-agy/agents/pilotfish-plan-verifier.md",
+            "plugin-pi/agents/pilotfish-plan-verifier.md",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            with self.subTest(path=rel):
+                self.assertIn("invariants", text)
+                self.assertIn("frame conditions", text)
+                self.assertIn("interruption recovery", text)
+                self.assertIn("single source of truth", text)
+                self.assertIn("trusted assumptions", text)
+
+        pdd_doc = (ROOT / "docs/pdd-compatibility.md").read_text(encoding="utf-8")
+        for phrase in (
+            "https://github.com/githubnext/pdd-kit",
+            "never bundles, searches for, or installs `pdd-kit`",
+            "discovery_read_only",
+            "Cross-family adversaries",
+            "raw prover exit 0 alone never substitutes for `verifier`",
+            "Spec Freeze",
+            "Self-inflicted divergence circuit breaker",
+            "delta-ungated",
+        ):
+            self.assertIn(phrase, pdd_doc)
 
     def test_plan_and_outcome_verification_have_separate_capabilities(self) -> None:
         policy = (ROOT / "templates/claude-md.orchestration.md").read_text(

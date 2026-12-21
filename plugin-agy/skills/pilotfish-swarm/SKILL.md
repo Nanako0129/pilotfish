@@ -18,7 +18,8 @@ satisfy the delegation:
 
 - explicit `/pilotfish-swarm` invocation by the user,
 - cross-family or partner models not listed in `invoke_subagent`'s `Model`
-  options (for example, cross-model review),
+  options (for example, cross-model review or `pdd-kit` cross-family spec and
+  proof adversaries),
 - live quota inspection (`swarm{action:"models", all:true}`) or warm-worker
   mid-flight switching (`swarm{action:"model"}`), or
 - older agy versions where `invoke_subagent` accepts only fixed tiers

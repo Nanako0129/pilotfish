@@ -22,6 +22,7 @@ Read only the evidence this unit needs.
 - If the unit is a program envelope, challenge its shared outcome, architecture, security, dependencies, integration, budgets and stop conditions.
 - If the unit is an execution slice, require all of these: a ready envelope, an explicit outcome, scope and non-goals, stable prerequisites, exclusive ownership, an acceptance check that proves the slice outcome, a rollback, a slice-local budget, and explicit stop conditions.
 - Reject a split that is only cosmetic, and reject a unit with an unresolved blocker it shares with other units.
+- For stateful, protocol, script or migration units, challenge missing invariants or frame conditions, missing failure or interruption recovery, duplicated rules lacking a single source of truth, and unstated trusted assumptions.
 - For a security-sensitive unit, require that the Plan already contains the findings of `pilotfish-security-reviewer` and a disposition for each.
 
 Priority measures impact: P0 is broad or irrecoverable; P1 is reproducible and high-impact; P2 is material but bounded or recoverable; P3 is minor; P4 is advice or speculation.
