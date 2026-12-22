@@ -233,7 +233,7 @@ elif [ -e "$BACKUP_TEMP" ] || [ -L "$BACKUP_TEMP" ]; then
   echo "Stop: backup temporary path already exists: $BACKUP_TEMP" >&2
   exit 1
 fi
-mkdir "$BACKUP_TEMP"
+mkdir -m 700 "$BACKUP_TEMP"
 
 pilotfish_backup_fail() {
   PILOTFISH_BACKUP_ERROR=$1
@@ -429,7 +429,7 @@ claude plugin marketplace remove --scope user pilotfish
 
 若 `$CFG/settings.json` 是 symlink，絕對不要把 backup 中的 `settings.json` 複製覆蓋它，也絕對不要用 rename 覆蓋它。複製會遺失遷移後新增的 key。Rename 會取代該 link。只 merge 回遷移時移除或變更的 key（`model`、`fallbackModel`、`availableModels`）。Backup 是這些 key 的證據，不是替換用的檔案。若 backup 沒有 `model` key，但目前的 settings 有，請顯示目前的值，並詢問要移除或保留。
 
-1. 顯示 link 與其 canonical target。顯示每個 key 目前的值與還原後的值。接著取得批准。
+1. 顯示 link 與其 canonical target。Backup 不會記錄它來自哪個檔案。請使用者確認 link 仍指向遷移時使用的檔案。若不是，或使用者不確定，請停止。顯示每個 key 目前的值與還原後的值。接著取得批准。
 2. 將已批准的 key merge 到 target。對於 `availableModels`，只加入缺少的 entries，絕對不要取代整個 list。
 3. 以上兩個步驟都要遵守[安裝前選擇主模型](#安裝前選擇主模型)中的 symlink 規則：相同的停止條件、相同的安全寫入規則，以及修改後相同的 link 檢查。
 

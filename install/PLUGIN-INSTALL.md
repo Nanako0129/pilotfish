@@ -225,7 +225,7 @@ elif [ -e "$BACKUP_TEMP" ] || [ -L "$BACKUP_TEMP" ]; then
   echo "Stop: backup temporary path already exists: $BACKUP_TEMP" >&2
   exit 1
 fi
-mkdir "$BACKUP_TEMP"
+mkdir -m 700 "$BACKUP_TEMP"
 
 pilotfish_backup_fail() {
   PILOTFISH_BACKUP_ERROR=$1
@@ -419,7 +419,7 @@ Restart Claude Code. If you need the legacy global installation again, restore o
 
 If `$CFG/settings.json` is a symlink, never copy the backed-up `settings.json` over it, and never rename a file over it. A copy drops the keys added after the migration. A rename replaces the link. Merge back only the keys that the migration removed or changed (`model`, `fallbackModel`, `availableModels`). The backup is evidence for those keys, not a replacement file. If the backup has no `model` key but the current settings do, show the current value and ask whether to remove it or keep it.
 
-1. Show the link and its canonical target. Show the current and the restored value of each key. Then get approval.
+1. Show the link and its canonical target. The backup does not record which file it came from. Ask the user to confirm that the link still points to the file used in the migration. If it does not, or the user is not sure, stop. Show the current and the restored value of each key. Then get approval.
 2. Merge the approved keys into the target. For `availableModels`, add missing entries and never replace the list.
 3. In both steps, follow the symlink rule in [Choose the main model](#choose-the-main-model-before-installation): the same stops, the same safe write rules, and the same link check after the edit.
 

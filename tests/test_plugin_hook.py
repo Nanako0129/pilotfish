@@ -978,13 +978,16 @@ class PluginHookTests(unittest.TestCase):
                 sources = (target, other, config / "CLAUDE.md", config / "agents/scout.md")
                 contents = [path.read_bytes() for path in sources]
                 marker = root / "swapped"
+                # Not always in /bin: macOS has diff only in /usr/bin.
+                real = shutil.which(utility, path="/usr/bin:/bin")
+                self.assertIsNotNone(real, utility)
                 fake = root / "fake-bin" / utility
                 fake.write_text(
                     "#!/bin/sh\n"
                     f'case "$*" in {source})\n'
                     f"  /bin/rm -f '{link}' && /bin/ln -s '{other}' '{link}' && : > '{marker}' ;;\n"
                     "esac\n"
-                    f'exec /bin/{utility} "$@"\n',
+                    f'exec {real} "$@"\n',
                     encoding="utf-8",
                 )
                 fake.chmod(0o755)
@@ -997,6 +1000,34 @@ class PluginHookTests(unittest.TestCase):
                 self.assertIn(diagnostic, result.stderr)
                 self.assertEqual(list((config / "pilotfish-backups").iterdir()), [])
                 self.assertEqual([path.read_bytes() for path in sources], contents)
+
+    def test_migration_backup_folder_is_private_from_creation(self) -> None:
+        # A 0644 target can rely on a private parent folder; the copy must not lose that.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            target.chmod(0o644)
+            target.parent.chmod(0o700)
+            link.symlink_to(target)
+            log = root / "staging-modes"
+            fake = root / "fake-bin" / "cp"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f"/bin/ls -ld '{config}/pilotfish-backups/'.pilotfish-global-*.tmp >> '{log}'\n"
+                'exec /bin/cp "$@"\n',
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            result = self.run_migration_backup(
+                root, config, approved=os.path.realpath(target), prefix="umask 022\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            staging = log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(staging), 3, staging)
+            for line in staging:
+                self.assertTrue(line.startswith("drwx------"), line)
+            backup = self.only_migration_backup(config)
+            self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o700)
 
     def test_symlinked_settings_migrate_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1127,6 +1158,9 @@ class PluginHookTests(unittest.TestCase):
                         "evidence for those keys, not a replacement file",
                         "If the backup has no `model` key but the current settings do, "
                         "show the current value and ask whether to remove it or keep it",
+                        "The backup does not record which file it came from",
+                        "confirm that the link still points to the file used in the migration",
+                        "If it does not, or the user is not sure, stop",
                         "the current and the restored value of each key",
                         "`model`, `fallbackModel`, `availableModels`",
                         "add missing entries and never replace the list",
@@ -1190,6 +1224,9 @@ class PluginHookTests(unittest.TestCase):
                         "是這些 key 的證據，不是替換用的檔案",
                         "若 backup 沒有 `model` key，但目前的 settings 有，"
                         "請顯示目前的值，並詢問要移除或保留",
+                        "Backup 不會記錄它來自哪個檔案",
+                        "確認 link 仍指向遷移時使用的檔案",
+                        "若不是，或使用者不確定，請停止",
                         "每個 key 目前的值與還原後的值",
                         "`model`、`fallbackModel`、`availableModels`",
                         "只加入缺少的 entries，絕對不要取代整個 list",
