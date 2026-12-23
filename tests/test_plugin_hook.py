@@ -77,6 +77,30 @@ def documented_migration_backup(path: Path) -> str:
     return matches[0]
 
 
+CLAUDE_BACKUPS_PATTERN = re.compile(
+    r"(?:\$\{?(?:CFG|CLAUDE_CONFIG_DIR|HOME)\}?(?:/\.claude)?|~/\.claude)/backups\b"
+)
+
+
+def unexpected_claude_backups_references(
+    text: str, allowed_phrases: tuple[str, ...] = ()
+) -> list[str]:
+    remaining = text
+    for phrase in allowed_phrases:
+        if len(CLAUDE_BACKUPS_PATTERN.findall(phrase)) != 1:
+            raise ValueError(
+                f"allowlist phrase must cover exactly one backups reference: {phrase!r}"
+            )
+        if phrase not in remaining:
+            raise ValueError(f"stale allowlist phrase not found: {phrase!r}")
+        remaining = remaining.replace(phrase, "<ALLOWED>", 1)
+    return [
+        f"line {lineno}: {line}"
+        for lineno, line in enumerate(remaining.splitlines(), 1)
+        if CLAUDE_BACKUPS_PATTERN.search(line)
+    ]
+
+
 def snapshot(root: Path) -> dict[str, tuple[str, int, bytes | str | None]]:
     result = {}
     for path in root.rglob("*"):
@@ -657,6 +681,7 @@ class PluginHookTests(unittest.TestCase):
     def test_documented_migration_backup_is_verified_and_fail_closed(self) -> None:
         script = documented_migration_backup(INSTALL)
         self.assertEqual(script, documented_migration_backup(INSTALL_ZH))
+        self.assertIn("cp -R -P", script)
         self.assertNotIn("cp -p", script)
         self.assertNotIn("cp -Rp", script)
         self.assertIn('CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', script)
@@ -847,6 +872,7 @@ class PluginHookTests(unittest.TestCase):
         prefix: str = "",
         shell: str = "/bin/sh",
         config_dir: str | None = None,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         env = {
             "CLAUDE_CONFIG_DIR": str(config) if config_dir is None else config_dir,
@@ -862,6 +888,7 @@ class PluginHookTests(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=False,
+            timeout=timeout,
         )
 
     def only_migration_backup(self, config: Path) -> Path:
@@ -1193,6 +1220,9 @@ class PluginHookTests(unittest.TestCase):
                     (
                         "show the link and its target in that request",
                         "or the `settings.json` target changed",
+                        "a symlinked `agents/`, or any symlink or non-regular special file inside `agents/` always stops the backup",
+                        "names the offending path",
+                        "without removing or modifying anything",
                         "fully physical path that `realpath` prints",
                         "dangling, loops, or does not end at a readable regular file",
                         "the target is not writable",
@@ -1260,6 +1290,9 @@ class PluginHookTests(unittest.TestCase):
                     (
                         "顯示該 link 與其 target",
                         "或 `settings.json` 的 target 已變更",
+                        "`agents/` 是 symlink，或 `agents/` 內有任何 symlink 或非 regular file 的特殊檔案",
+                        "一律會讓 backup 停止並顯示違規路徑",
+                        "在未移除或修改任何內容前保留既有設定不變",
                         "`realpath` 輸出的完整實體路徑",
                         "dangling、形成 loop，或最終不是可讀取的 regular file",
                         "target 不可寫入",
@@ -1331,6 +1364,325 @@ class PluginHookTests(unittest.TestCase):
                     with self.subTest(runbook=path.name, heading=heading, phrase=phrase):
                         self.assertIn(phrase, section)
 
+    def test_migration_backup_stops_before_writing_on_unsafe_agents_entries(
+        self,
+    ) -> None:
+        symlink_cases = (
+            (
+                "symlinked-agents-dir",
+                lambda root, config, target: (
+                    shutil.rmtree(config / "agents"),
+                    (root / "outside-agents").mkdir(),
+                    (root / "outside-agents" / "scout.md").write_bytes(b"outside\n"),
+                    (config / "agents").symlink_to(root / "outside-agents"),
+                ),
+                b"agents must be a directory",
+                b"agents must be a directory",
+            ),
+            (
+                "relative-file-symlink",
+                lambda root, config, target: (config / "agents" / "rel.md").symlink_to(
+                    "scout.md"
+                ),
+                b"agents contains a symlink:",
+                b"rel.md",
+            ),
+            (
+                "absolute-file-symlink",
+                lambda root, config, target: (config / "agents" / "abs.md").symlink_to(
+                    target
+                ),
+                b"agents contains a symlink:",
+                b"abs.md",
+            ),
+            (
+                "dangling-symlink",
+                lambda root, config, target: (
+                    config / "agents" / "dangling.md"
+                ).symlink_to("missing.md"),
+                b"agents contains a symlink:",
+                b"dangling.md",
+            ),
+            (
+                "self-loop-symlink",
+                lambda root, config, target: (config / "agents" / "loop.md").symlink_to(
+                    "loop.md"
+                ),
+                b"agents contains a symlink:",
+                b"loop.md",
+            ),
+            (
+                "folder-symlink",
+                lambda root, config, target: (
+                    config / "agents" / "linked-dir"
+                ).symlink_to(root / "dot files"),
+                b"agents contains a symlink:",
+                b"linked-dir",
+            ),
+            (
+                "nested-symlink",
+                lambda root, config, target: (
+                    (config / "agents" / "sub").mkdir(),
+                    (config / "agents" / "sub" / "nested.md").symlink_to("../scout.md"),
+                ),
+                b"agents contains a symlink:",
+                b"sub/nested.md",
+            ),
+            (
+                "hidden-dotfile-symlink",
+                lambda root, config, target: (
+                    config / "agents" / ".hidden.md"
+                ).symlink_to("scout.md"),
+                b"agents contains a symlink:",
+                b".hidden.md",
+            ),
+        )
+        for name, mutate, header, detail in symlink_cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root)
+                link.write_bytes(target.read_bytes())
+                mutate(root, config, target)
+                before = snapshot(root)
+                result = self.run_migration_backup(root, config)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(header, result.stderr)
+                self.assertIn(detail, result.stderr)
+                self.assertFalse((config / "pilotfish-backups").exists())
+                self.assertEqual(snapshot(root), before)
+
+        with self.subTest(name="control-bytes-and-utf8-symlink"), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            link.write_bytes(target.read_bytes())
+            tricky_name = "my 'agent' \u4e2d\u6587 \x1b[31mred\r.md"
+            (config / "agents" / tricky_name).symlink_to("scout.md")
+            before = snapshot(root)
+            result = self.run_migration_backup(root, config)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"agents contains a symlink:", result.stderr)
+            self.assertIn(b"my 'agent' ", result.stderr)
+            self.assertIn("\u4e2d\u6587".encode("utf-8"), result.stderr)
+            self.assertIn(b"?[31mred?.md", result.stderr)
+            self.assertNotIn(b"\x1b", result.stderr)
+            self.assertNotIn(b"\r", result.stderr)
+            self.assertFalse((config / "pilotfish-backups").exists())
+            self.assertEqual(snapshot(root), before)
+
+        with self.subTest(name="fifo-inside-agents"), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            link.write_bytes(target.read_bytes())
+            fifo = config / "agents" / "pipe.md"
+            os.mkfifo(fifo)
+            before = snapshot(root)
+            result = self.run_migration_backup(root, config, timeout=15)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"agents contains a non-regular entry:", result.stderr)
+            self.assertIn(b"pipe.md", result.stderr)
+            self.assertFalse((config / "pilotfish-backups").exists())
+            self.assertTrue(stat.S_ISFIFO(fifo.lstat().st_mode))
+            self.assertEqual(snapshot(root), before)
+
+        if os.geteuid() != 0:
+            with self.subTest(name="unreadable-subdir"), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root)
+                link.write_bytes(target.read_bytes())
+                locked = config / "agents" / "locked"
+                locked.mkdir()
+                (locked / "secret.md").write_bytes(b"secret\n")
+                locked_mode = stat.S_IMODE(locked.lstat().st_mode)
+                before = snapshot(root)
+                locked.chmod(0o000)
+                try:
+                    result = self.run_migration_backup(root, config)
+                finally:
+                    locked.chmod(locked_mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"could not scan agents for symlinks", result.stderr)
+                self.assertFalse((config / "pilotfish-backups").exists())
+                self.assertEqual(snapshot(root), before)
+
+        for shell in ("/bin/sh", "/bin/bash"):
+            if not Path(shell).exists():
+                continue
+            with self.subTest(name="find-failure", shell=shell), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root)
+                link.write_bytes(target.read_bytes())
+                fake_find = root / "fake-bin" / "find"
+                fake_find.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+                fake_find.chmod(0o755)
+                before = snapshot(root)
+                result = self.run_migration_backup(root, config, shell=shell)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"could not scan agents for symlinks", result.stderr)
+                self.assertFalse((config / "pilotfish-backups").exists())
+                self.assertEqual(snapshot(root), before)
+
+    def test_migration_backup_stops_when_agents_symlink_is_injected_mid_run(
+        self,
+    ) -> None:
+        real_cp = shutil.which("cp", path="/usr/bin:/bin")
+        real_mv = shutil.which("mv", path="/usr/bin:/bin")
+        real_diff = shutil.which("diff", path="/usr/bin:/bin")
+        self.assertIsNotNone(real_cp)
+        self.assertIsNotNone(real_mv)
+        self.assertIsNotNone(real_diff)
+
+        with self.subTest(name="injected-during-claude-copy"), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            link.write_bytes(target.read_bytes())
+            marker = root / "injected"
+            fake_cp = root / "fake-bin" / "cp"
+            fake_cp.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in */CLAUDE.md)\n'
+                f"  /bin/ln -s '{target}' '{config}/agents/injected.md' && : > '{marker}' ;;\n"
+                "esac\n"
+                f'exec {real_cp} "$@"\n',
+                encoding="utf-8",
+            )
+            fake_cp.chmod(0o755)
+            result = self.run_migration_backup(root, config)
+            self.assertTrue(marker.exists(), result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"agents contains a symlink:", result.stderr)
+            self.assertIn(b"agents backup pre-copy verification failed", result.stderr)
+            self.assertEqual(list((config / "pilotfish-backups").iterdir()), [])
+
+        with self.subTest(name="injected-during-agents-cp-and-source-restored"), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            link.write_bytes(target.read_bytes())
+            marker = root / "injected"
+            diff_log = root / "diff-calls"
+            fake_cp = root / "fake-bin" / "cp"
+            fake_cp.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in */agents)\n'
+                f"  /bin/ln -s '{target}' '{config}/agents/injected.md'\n"
+                f'  {real_cp} "$@"\n'
+                "  rc=$?\n"
+                f"  /bin/rm -f '{config}/agents/injected.md'\n"
+                f"  : > '{marker}'\n"
+                "  exit $rc ;;\n"
+                "esac\n"
+                f'exec {real_cp} "$@"\n',
+                encoding="utf-8",
+            )
+            fake_cp.chmod(0o755)
+            fake_diff = root / "fake-bin" / "diff"
+            fake_diff.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$*" >> "{diff_log}"\n'
+                f'exec {real_diff} "$@"\n',
+                encoding="utf-8",
+            )
+            fake_diff.chmod(0o755)
+            result = self.run_migration_backup(root, config)
+            self.assertTrue(marker.exists(), result.stderr)
+            self.assertFalse((config / "agents" / "injected.md").exists())
+            self.assertFalse((config / "agents" / "injected.md").is_symlink())
+            self.assertFalse(diff_log.exists(), "diff must not run on a symlinked backup")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"agents backup contains a symlink:", result.stderr)
+            self.assertIn(b"agents backup verification failed", result.stderr)
+            self.assertEqual(list((config / "pilotfish-backups").iterdir()), [])
+
+        with self.subTest(name="injected-during-mv"), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            link.write_bytes(target.read_bytes())
+            marker = root / "injected"
+            diff_log = root / "diff-calls"
+            fake_mv = root / "fake-bin" / "mv"
+            fake_mv.write_text(
+                "#!/bin/sh\n"
+                f"/bin/ln -s '{target}' '{config}/agents/injected.md' && : > '{marker}'\n"
+                f'exec {real_mv} "$@"\n',
+                encoding="utf-8",
+            )
+            fake_mv.chmod(0o755)
+            fake_diff = root / "fake-bin" / "diff"
+            fake_diff.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$*" >> "{diff_log}"\n'
+                f'exec {real_diff} "$@"\n',
+                encoding="utf-8",
+            )
+            fake_diff.chmod(0o755)
+            result = self.run_migration_backup(root, config)
+            self.assertTrue(marker.exists(), result.stderr)
+            self.assertEqual(len(diff_log.read_text(encoding="utf-8").splitlines()), 1)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"agents contains a symlink:", result.stderr)
+            self.assertIn(b"published agents backup verification failed", result.stderr)
+            self.assertEqual(list((config / "pilotfish-backups").iterdir()), [])
+
+        with self.subTest(name="injected-during-published-diff"), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            link.write_bytes(target.read_bytes())
+            marker = root / "injected"
+            fake_diff = root / "fake-bin" / "diff"
+            fake_diff.write_text(
+                "#!/bin/sh\n"
+                f'{real_diff} "$@"\n'
+                "rc=$?\n"
+                'case "$*" in */pilotfish-global-*/agents)\n'
+                f"  /bin/ln -s '{target}' '{config}/agents/injected.md' && : > '{marker}' ;;\n"
+                "esac\n"
+                "exit $rc\n",
+                encoding="utf-8",
+            )
+            fake_diff.chmod(0o755)
+            result = self.run_migration_backup(root, config)
+            self.assertTrue(marker.exists(), result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"agents contains a symlink:", result.stderr)
+            self.assertIn(b"published agents backup verification failed", result.stderr)
+            self.assertEqual(list((config / "pilotfish-backups").iterdir()), [])
+
+    def test_migration_backup_succeeds_for_regular_agents_tree_with_symlinked_config_and_settings(
+        self,
+    ) -> None:
+        for shell in ("/bin/sh", "/bin/bash"):
+            if not Path(shell).exists():
+                continue
+            with self.subTest(shell=shell), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root)
+                nested = config / "agents" / "nested"
+                nested.mkdir()
+                (nested / "helper.md").write_bytes(b"nested agent bytes\n")
+                link.symlink_to("../../dot files/settings.json")
+                config_link = root / "config-link"
+                config_link.symlink_to("real/config")
+                approved = os.path.realpath(target)
+                before = snapshot(root)
+                result = self.run_migration_backup(
+                    root, config_link, approved=approved, shell=shell
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                backup = self.only_migration_backup(config)
+                self.assertFalse((backup / "agents").is_symlink())
+                self.assertEqual(
+                    (backup / "agents" / "scout.md").read_bytes(), b"agent bytes\n"
+                )
+                self.assertEqual(
+                    (backup / "agents" / "nested" / "helper.md").read_bytes(),
+                    b"nested agent bytes\n",
+                )
+                self.assertFalse((backup / "settings.json").is_symlink())
+                self.assertEqual(
+                    (backup / "settings.json").read_bytes(), target.read_bytes()
+                )
+                after = snapshot(root)
+                self.assertEqual({key: after[key] for key in before}, before)
+
     def test_runbooks_keep_backups_out_of_claude_code_backups_folder(self) -> None:
         activation = (ROOT / "install" / "ACTIVATION-INSTALL.md").read_text(encoding="utf-8")
         self.assertIn("`$CFG/pilotfish-backups/pilotfish-activation/history/`", activation)
@@ -1353,6 +1705,8 @@ class PluginHookTests(unittest.TestCase):
             ),
             "AGENT-INSTALL.md": (
                 "Backups go to `$CFG/pilotfish-backups/`, never to `$CFG/backups/`.",
+                "Claude Code manages `$CFG/backups/` itself",
+                "Installs made before this change wrote their backups to `$CFG/backups/`;",
                 'LEGACY_BACKUPS="$CFG/backups"   # written by older installs',
                 "# Backups left in $CFG/backups/ by older installs",
                 "differs from its original in `$CFG/backups/`",
@@ -1360,15 +1714,69 @@ class PluginHookTests(unittest.TestCase):
                 '"$CFG/backups"/settings.json.pilotfish-*; do',
             ),
         }
-        for name, phrases in allowed.items():
-            with self.subTest(runbook=name):
-                text = (ROOT / "install" / name).read_text(encoding="utf-8")
-                for line in text.splitlines():
-                    if "$CFG/backups" in line:
-                        self.assertTrue(
-                            any(phrase in line for phrase in phrases),
-                            f"{name}: unexpected $CFG/backups reference: {line}",
-                        )
+        install_docs = sorted((ROOT / "install").glob("*.md"))
+        self.assertTrue(install_docs)
+        self.assertLessEqual(set(allowed), {path.name for path in install_docs})
+        for path in install_docs:
+            with self.subTest(runbook=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertEqual(
+                    unexpected_claude_backups_references(
+                        text, allowed.get(path.name, ())
+                    ),
+                    [],
+                    f"{path.name}: unexpected Claude Code backups reference",
+                )
+
+        # Self-tests for unexpected_claude_backups_references (#126).
+        agent_text = LEGACY_INSTALL.read_text(encoding="utf-8")
+        uninstall_phrase = (
+            "For an install made before backups moved there, also look in `$CFG/backups/`."
+        )
+        with self.subTest(guard_case="issue-126-same-paragraph-uninstall-step-3"):
+            mutated = agent_text.replace(
+                uninstall_phrase,
+                uninstall_phrase
+                + " Save a copy of `settings.json` to `$CFG/backups/`.",
+                1,
+            )
+            offenders = unexpected_claude_backups_references(
+                mutated, allowed["AGENT-INSTALL.md"]
+            )
+            self.assertEqual(len(offenders), 1, offenders)
+            self.assertIn("Save a copy of `settings.json` to `$CFG/backups/`.", offenders[0])
+
+        with self.subTest(guard_case="standalone-line"):
+            offenders = unexpected_claude_backups_references(
+                "Write backups to `$CFG/backups/`.\n", ()
+            )
+            self.assertEqual(len(offenders), 1, offenders)
+
+        with self.subTest(guard_case="duplicated-allowed-phrase-same-line"):
+            line = f"{old_global} and again {old_global}\n"
+            offenders = unexpected_claude_backups_references(line, (old_global,))
+            self.assertEqual(len(offenders), 1, offenders)
+
+        for spelling in (
+            "${CFG}/backups",
+            "$CLAUDE_CONFIG_DIR/backups",
+            "${CLAUDE_CONFIG_DIR}/backups",
+            "~/.claude/backups",
+            "$HOME/.claude/backups",
+            "${HOME}/.claude/backups",
+        ):
+            with self.subTest(guard_case="alternative-spelling", spelling=spelling):
+                offenders = unexpected_claude_backups_references(
+                    f"Store files in {spelling}/old.\n", ()
+                )
+                self.assertEqual(len(offenders), 1, offenders)
+
+        with self.subTest(guard_case="stale-allowlist-phrase"):
+            with self.assertRaises(ValueError):
+                unexpected_claude_backups_references(
+                    "Backups go to `$CFG/pilotfish-backups/`.\n",
+                    (old_global,),
+                )
 
 if __name__ == "__main__":
     unittest.main()

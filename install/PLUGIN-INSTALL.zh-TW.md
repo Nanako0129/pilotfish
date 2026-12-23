@@ -145,7 +145,7 @@ Claude Code。不要輸出 credentials，也不要在仍有 legacy policy 時安
 
 除非 AI 發現自訂內容或無法確認的 legacy state，或 `settings.json` 的 target 已變更，否則只需要這一次寫入批准。以下是對應的手動操作。
 
-若 `$CFG/settings.json` 是 symlink（例如由 GNU Stow 建立），請在執行 backup block 前先取得其 target 的批准。若它不是 symlink，請略過以下步驟，並讓 `PILOTFISH_APPROVED_SETTINGS_TARGET` 保持 unset。`CLAUDE.md` 或 `agents/` 若是 symlink，一律會讓 backup 停止。
+若 `$CFG/settings.json` 是 symlink（例如由 GNU Stow 建立），請在執行 backup block 前先取得其 target 的批准。若它不是 symlink，請略過以下步驟，並讓 `PILOTFISH_APPROVED_SETTINGS_TARGET` 保持 unset。`CLAUDE.md` 是 symlink、`agents/` 是 symlink，或 `agents/` 內有任何 symlink 或非 regular file 的特殊檔案（例如 FIFO、socket、device node），一律會讓 backup 停止並顯示違規路徑，在未移除或修改任何內容前保留既有設定不變。
 
 1. **解析 target。** 依照 [legacy Step 1](./AGENT-INSTALL.md#step-1--preflight-read-only) 第 2 項，沿著整條 link chain 解析到 canonical target。結果是 `realpath` 輸出的完整實體路徑。遇到以下任一情況，請停止：
    - Link 是 dangling、形成 loop，或最終不是可讀取的 regular file。
@@ -229,8 +229,44 @@ pilotfish_check_settings_link() {
   fi
 }
 
+# Reject symlinks and non-regular entries inside an agents directory.
+pilotfish_check_agents_dir() {
+  case "$1" in
+    /*) ;;
+    *) printf 'Stop: %s path must be absolute.\n' "$2" >&2; return 1 ;;
+  esac
+  if ! AGENTS_SYMLINKS=$(find "$1" -type l -print); then
+    printf 'Stop: could not scan %s for symlinks.\n' "$2" >&2
+    return 1
+  fi
+  if [ -n "$AGENTS_SYMLINKS" ]; then
+    SAFE_AGENTS_SYMLINKS=$(printf '%s' "$AGENTS_SYMLINKS" | LC_ALL=C tr '\001-\011\013-\037\177' '???????????????????????????????') || SAFE_AGENTS_SYMLINKS=$AGENTS_SYMLINKS
+    printf 'Stop: %s contains a symlink:\n%s\n' "$2" "$SAFE_AGENTS_SYMLINKS" >&2
+    return 1
+  fi
+  if ! AGENTS_SPECIAL=$(find "$1" ! -type f ! -type d -print); then
+    printf 'Stop: could not scan %s for non-regular files.\n' "$2" >&2
+    return 1
+  fi
+  if [ -n "$AGENTS_SPECIAL" ]; then
+    SAFE_AGENTS_SPECIAL=$(printf '%s' "$AGENTS_SPECIAL" | LC_ALL=C tr '\001-\011\013-\037\177' '???????????????????????????????') || SAFE_AGENTS_SPECIAL=$AGENTS_SPECIAL
+    printf 'Stop: %s contains a non-regular entry:\n%s\n' "$2" "$SAFE_AGENTS_SPECIAL" >&2
+    return 1
+  fi
+  return 0
+}
+
 if ! pilotfish_check_settings_link; then
   exit 1
+fi
+if [ -e "$CFG/agents" ] || [ -L "$CFG/agents" ]; then
+  if [ -L "$CFG/agents" ] || [ ! -d "$CFG/agents" ]; then
+    echo "Stop: agents must be a directory." >&2
+    exit 1
+  fi
+  if ! pilotfish_check_agents_dir "$CFG/agents" agents; then
+    exit 1
+  fi
 fi
 SETTINGS_SOURCE=${PILOTFISH_APPROVED_SETTINGS_TARGET:-$CFG/settings.json}
 
@@ -297,10 +333,15 @@ fi
 if [ -e "$CFG/agents" ] || [ -L "$CFG/agents" ]; then
   if [ -L "$CFG/agents" ] || [ ! -d "$CFG/agents" ]; then
     pilotfish_backup_fail "agents must be a directory."
-  elif ! cp -R "$CFG/agents" "$BACKUP_TEMP/agents"; then
+  elif ! pilotfish_check_agents_dir "$CFG/agents" agents; then
+    pilotfish_backup_fail "agents backup pre-copy verification failed."
+  elif ! cp -R -P "$CFG/agents" "$BACKUP_TEMP/agents"; then
     pilotfish_backup_fail "agents backup copy failed."
   fi
   if [ -L "$BACKUP_TEMP/agents" ] || [ ! -d "$BACKUP_TEMP/agents" ] || \
+      [ -L "$CFG/agents" ] || [ ! -d "$CFG/agents" ] || \
+      ! pilotfish_check_agents_dir "$BACKUP_TEMP/agents" "agents backup" || \
+      ! pilotfish_check_agents_dir "$CFG/agents" agents || \
       ! diff -r "$CFG/agents" "$BACKUP_TEMP/agents" >/dev/null 2>&1; then
     pilotfish_backup_fail "agents backup verification failed."
   fi
@@ -324,7 +365,12 @@ elif [ "$BACKED_UP_SETTINGS" -eq 1 ] && \
   pilotfish_published_backup_fail "published settings.json backup verification failed."
 elif [ "$BACKED_UP_AGENTS" -eq 1 ] && \
     { [ -L "$BACKUP/agents" ] || [ ! -d "$BACKUP/agents" ] || \
-      ! diff -r "$CFG/agents" "$BACKUP/agents" >/dev/null 2>&1; }; then
+      [ -L "$CFG/agents" ] || [ ! -d "$CFG/agents" ] || \
+      ! pilotfish_check_agents_dir "$BACKUP/agents" "published agents backup" || \
+      ! pilotfish_check_agents_dir "$CFG/agents" agents || \
+      ! diff -r "$CFG/agents" "$BACKUP/agents" >/dev/null 2>&1 || \
+      [ -L "$CFG/agents" ] || [ ! -d "$CFG/agents" ] || \
+      ! pilotfish_check_agents_dir "$CFG/agents" agents; }; then
   pilotfish_published_backup_fail "published agents backup verification failed."
 elif ! pilotfish_check_settings_link; then
   pilotfish_published_backup_fail "settings.json changed during the final verification."
