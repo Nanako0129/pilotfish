@@ -2,7 +2,9 @@
 
 All notable changes to pilotfish. The installed version is stamped inside the policy block in `~/.claude/CLAUDE.md` (`<!-- pilotfish vX.Y.Z -->`); installs older than v1.1.0 carry no stamp.
 
-## Unreleased
+## v1.9.0 — 2026-12-23
+
+`pilotfish v1.9.0` ships the preview `plugin-pi` package (`0.1.0`, v2), upgrades `plugin-agy` (`0.3.0`) to per-call `invoke_subagent` `Model` and effort routing, adds optional `pdd-kit` compatibility and anti-whack-a-mole review-convergence rules across all three platforms, relocates install backups out of Claude Code's `$CFG/backups/` folder (#118, #119), and hardens symlinked `settings.json`, `.absent` baseline sentinels, and `agents/` backup validation across the legacy and Plugin migration runbooks (#120, #121, #125, #126, #127, #129).
 
 **Plugin migration: fail-closed `agents/` symlink/special-file rejection (#129) and per-mention `$CFG/backups` runbook guard (#126).** The migration backup block in [`install/PLUGIN-INSTALL.md`](install/PLUGIN-INSTALL.md) and its Traditional Chinese copy now rejects symlinks and non-regular entries inside `$CFG/agents/`, and the runbook test suite now checks every Claude Code backups reference individually across `install/*.md`.
 
