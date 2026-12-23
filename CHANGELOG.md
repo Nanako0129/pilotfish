@@ -8,9 +8,9 @@ All notable changes to pilotfish. The installed version is stamped inside the po
 
 - The backup block copies the target's bytes only when the link resolves to `PILOTFISH_APPROVED_SETTINGS_TARGET`. It checks this before it writes anything, before it copies the file, after it publishes the backup, and once more at the end. It never changes the link or the target. The new backup folder is private to the user (mode `700`). A symlink without the variable, or the variable without a symlink, stops the block. With the variable unset, a regular or missing `settings.json` behaves as before.
 - The runbooks now say how to get approval for the target, how to edit any symlinked settings file when choosing the main model, and how to roll back. Manual rollback merges only the changed keys into the target; it never copies the old file over the link.
-- Tests cover valid links, unsafe or unapproved links, links swapped during the backup, and one full migration. Another test keeps the path helper identical to the one in the legacy runbook.
+- Tests cover valid links (including leading-`//` config paths under `/bin/sh` and `/bin/bash`), unsafe or unapproved links, links swapped during the backup, and one full migration. Another test keeps `pilotfish_physical_dir` and `pilotfish_canonical_path` identical to the ones in the legacy runbook.
 
-Not covered: a symlinked `CLAUDE.md` or `agents/` still stops the backup, and links inside `agents/` are handled as before. The variable proves that the link did not drift from that path, not that the user approved it. The checks narrow the window for a swap but do not close it. Tested on Linux only.
+Not covered: a symlinked `CLAUDE.md` or `agents/` still stops the backup, and links inside `agents/` are handled as before. The variable proves that the link did not drift from that path, not that the user approved it. The checks narrow the window for a swap but do not close it. Verified on Linux and macOS.
 
 **Legacy install runbook: symlinked `settings.json` support (#120) and `.absent` baseline sentinels (#121).** [`install/AGENT-INSTALL.md`](install/AGENT-INSTALL.md) now supports dotfiles-managed symlinked `$CFG/settings.json` files and records an empty baseline sentinel when `$CFG/settings.json` did not exist before a fresh install.
 

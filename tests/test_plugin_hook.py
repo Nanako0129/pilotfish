@@ -845,16 +845,18 @@ class PluginHookTests(unittest.TestCase):
         *,
         approved: str | None = None,
         prefix: str = "",
+        shell: str = "/bin/sh",
+        config_dir: str | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         env = {
-            "CLAUDE_CONFIG_DIR": str(config),
+            "CLAUDE_CONFIG_DIR": str(config) if config_dir is None else config_dir,
             "HOME": str(root / "home"),
             "PATH": f"{root / 'fake-bin'}:/usr/bin:/bin",
         }
         if approved is not None:
             env["PILOTFISH_APPROVED_SETTINGS_TARGET"] = approved
         return subprocess.run(
-            ["/bin/sh", "-c", prefix + documented_migration_backup(INSTALL)],
+            [shell, "-c", prefix + documented_migration_backup(INSTALL)],
             cwd=root,
             env=env,
             stdout=subprocess.PIPE,
@@ -912,6 +914,27 @@ class PluginHookTests(unittest.TestCase):
                 self.assertEqual(saved.read_bytes(), target.read_bytes())
                 after = snapshot(root)
                 self.assertEqual({key: after[key] for key in before}, before)
+
+        for shell in ("/bin/sh", "/bin/bash"):
+            if not Path(shell).exists():
+                continue
+            with self.subTest(name="double-leading-slash", shell=shell), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root)
+                link.symlink_to("../../dot files/settings.json")
+                approved = os.path.realpath(target)
+                result = self.run_migration_backup(
+                    root,
+                    config,
+                    approved=approved,
+                    shell=shell,
+                    config_dir="/" + str(config),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                saved = self.only_migration_backup(config) / "settings.json"
+                self.assertFalse(saved.is_symlink())
+                self.assertTrue(saved.is_file())
+                self.assertEqual(saved.read_bytes(), target.read_bytes())
 
     def test_migration_backup_stops_before_writing_on_unapproved_settings_link(
         self,
@@ -1087,16 +1110,17 @@ class PluginHookTests(unittest.TestCase):
             self.assertEqual((backup / "settings.json").read_bytes(), original)
 
     def test_migration_canonical_path_helper_matches_legacy_runbook(self) -> None:
-        helpers = {}
-        for path in (LEGACY_INSTALL, INSTALL, INSTALL_ZH):
-            found = re.findall(
-                r"^pilotfish_canonical_path\(\) \{\n.*?^\}\n",
-                path.read_text(encoding="utf-8"),
-                re.DOTALL | re.MULTILINE,
-            )
-            self.assertEqual(len(found), 1, path.name)
-            helpers[path.name] = found[0]
-        self.assertEqual(len(set(helpers.values())), 1)
+        for helper in ("pilotfish_physical_dir", "pilotfish_canonical_path"):
+            helpers = {}
+            for path in (LEGACY_INSTALL, INSTALL, INSTALL_ZH):
+                found = re.findall(
+                    rf"^{helper}\(\) \{{\n.*?^\}}\n",
+                    path.read_text(encoding="utf-8"),
+                    re.DOTALL | re.MULTILINE,
+                )
+                self.assertEqual(len(found), 1, f"{path.name}: {helper}")
+                helpers[path.name] = found[0]
+            self.assertEqual(len(set(helpers.values())), 1, helper)
 
     def test_runbooks_document_symlinked_settings_rules(self) -> None:
         # (heading, phrases) for approval, main model and rollback, per language.
