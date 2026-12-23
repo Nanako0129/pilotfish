@@ -10,7 +10,7 @@
     {
       "name": "pilotfish",
       "source": "./plugin",
-      "version": "1.8.0",
+      "version": "1.9.0",
       "description": "Hook-based ambient orchestration for macOS and Linux Claude Code.",
       "category": "productivity",
       "tags": [
