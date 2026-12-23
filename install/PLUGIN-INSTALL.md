@@ -183,8 +183,8 @@ pilotfish_canonical_path() {
     fi
     CANON_DIR=${CANON_CUR%/*}
     CANON_DIR=${CANON_DIR:-/}
-    CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR")
-    CANON_LINK=$(readlink "$CANON_CUR")
+    CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR") || return 1
+    CANON_LINK=$(readlink "$CANON_CUR") || return 1
     case "$CANON_LINK" in
       /*) CANON_CUR=$CANON_LINK ;;
       *) CANON_CUR="$CANON_PHYS/$CANON_LINK" ;;
@@ -192,7 +192,7 @@ pilotfish_canonical_path() {
   done
   CANON_DIR=${CANON_CUR%/*}
   CANON_DIR=${CANON_DIR:-/}
-  CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR")
+  CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR") || return 1
   if [ "$CANON_PHYS" = "/" ]; then
     printf '/%s\n' "${CANON_CUR##*/}"
   else
@@ -325,7 +325,7 @@ fi
 
 Continue only if the backup block exits `0`. If any copy or read-back verification fails, stop before legacy removal or Plugin installation and leave the original configuration unchanged.
 
-If `$CFG/settings.json` is a symlink, do one more check. Right before Uninstall step 1, check the link, the target, writability, and JSON again. If anything differs from what the user approved, stop and ask again. In Uninstall step 3, edit that same approved target.
+If the approved migration backed up a symlinked `$CFG/settings.json`, do one more check before uninstalling: verify `$CFG/settings.json` is still a symlink (stop if it was replaced by a regular file or removed). Right before Uninstall step 1, check the link, the target, writability, and JSON again. If anything differs from what the user approved, stop and ask again. In Uninstall step 3, edit that same approved target.
 
 Then follow the [legacy uninstall procedure](./AGENT-INSTALL.md#uninstall): remove only the matching pilotfish agent files, the single `pilotfish:begin/end` block, and settings values attributable to that install. Preserve user-customized files and unrelated settings. Re-run the preflight check above; continue only after it prints the no-legacy diagnostic.
 

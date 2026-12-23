@@ -191,8 +191,8 @@ pilotfish_canonical_path() {
     fi
     CANON_DIR=${CANON_CUR%/*}
     CANON_DIR=${CANON_DIR:-/}
-    CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR")
-    CANON_LINK=$(readlink "$CANON_CUR")
+    CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR") || return 1
+    CANON_LINK=$(readlink "$CANON_CUR") || return 1
     case "$CANON_LINK" in
       /*) CANON_CUR=$CANON_LINK ;;
       *) CANON_CUR="$CANON_PHYS/$CANON_LINK" ;;
@@ -200,7 +200,7 @@ pilotfish_canonical_path() {
   done
   CANON_DIR=${CANON_CUR%/*}
   CANON_DIR=${CANON_DIR:-/}
-  CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR")
+  CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR") || return 1
   if [ "$CANON_PHYS" = "/" ]; then
     printf '/%s\n' "${CANON_CUR##*/}"
   else
@@ -333,7 +333,7 @@ fi
 
 只有 backup block 以 `0` 結束時才能繼續。若任何 copy 或 read-back verification 失敗，請在 legacy removal 或 Plugin installation 之前停止，並保持原始 configuration 不變。
 
-若 `$CFG/settings.json` 是 symlink，請多做一次檢查。就在 Uninstall 步驟 1 之前，請再次檢查 link、target、可寫入性與 JSON。若有任何一項與使用者批准的內容不同，請停止並重新詢問。在 Uninstall 步驟 3 中，請修改同一個已批准的 target。
+若已批准的遷移備份了身為 symlink 的 `$CFG/settings.json`，請在反安裝前多做一次檢查：確認 `$CFG/settings.json` 仍是 symlink（若已被一般檔案取代或移除，請停止）。就在 Uninstall 步驟 1 之前，請再次檢查 link、target、可寫入性與 JSON。若有任何一項與使用者批准的內容不同，請停止並重新詢問。在 Uninstall 步驟 3 中，請修改同一個已批准的 target。
 
 接著依照 [legacy uninstall procedure](./AGENT-INSTALL.md#uninstall)：只移除相符的 pilotfish agent files、唯一的 `pilotfish:begin/end` block，以及可歸因於該次安裝的 settings values。保留使用者自訂檔案與無關設定。重新執行上方 preflight；只有在輸出 no-legacy diagnostic 後才能繼續。
 

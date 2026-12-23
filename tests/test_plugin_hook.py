@@ -1122,6 +1122,68 @@ class PluginHookTests(unittest.TestCase):
                 helpers[path.name] = found[0]
             self.assertEqual(len(set(helpers.values())), 1, helper)
 
+        # Even inside `if ! ...` (where POSIX disables `set -e`), a failed directory
+        # lookup or failed `readlink` must return non-zero and print nothing instead
+        # of synthesizing `/<basename>`.
+        text = INSTALL.read_text(encoding="utf-8")
+        phys = re.search(
+            r"^pilotfish_physical_dir\(\) \{\n.*?^\}\n", text, re.DOTALL | re.MULTILINE
+        )
+        canon = re.search(
+            r"^pilotfish_canonical_path\(\) \{\n.*?^\}\n", text, re.DOTALL | re.MULTILINE
+        )
+        self.assertIsNotNone(phys)
+        self.assertIsNotNone(canon)
+        helper_src = "set -eu\n" + phys.group(0) + "\n" + canon.group(0) + "\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            missing_dir_target = root / "no-such-dir" / "settings.json"
+            probe_missing = subprocess.run(
+                [
+                    "/bin/sh",
+                    "-c",
+                    helper_src
+                    + f'if ! out=$(pilotfish_canonical_path "{missing_dir_target}"); then\n'
+                    + '  printf "FAILED:%s\\n" "$out"\n'
+                    + "else\n"
+                    + '  printf "PASSED:%s\\n" "$out"\n'
+                    + "fi\n",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(probe_missing.returncode, 0, probe_missing.stderr)
+            self.assertEqual(probe_missing.stdout, b"FAILED:\n")
+
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            fake_readlink = fake_bin / "readlink"
+            fake_readlink.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fake_readlink.chmod(0o755)
+            link = root / "settings.json"
+            target = root / "real.json"
+            target.write_bytes(b"{}\n")
+            link.symlink_to(target)
+            probe_readlink = subprocess.run(
+                [
+                    "/bin/sh",
+                    "-c",
+                    helper_src
+                    + f'if ! out=$(pilotfish_canonical_path "{link}"); then\n'
+                    + '  printf "FAILED:%s\\n" "$out"\n'
+                    + "else\n"
+                    + '  printf "PASSED:%s\\n" "$out"\n'
+                    + "fi\n",
+                ],
+                env={"PATH": f"{fake_bin}:/usr/bin:/bin"},
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(probe_readlink.returncode, 0, probe_readlink.stderr)
+            self.assertEqual(probe_readlink.stdout, b"FAILED:\n")
+
     def test_runbooks_document_symlinked_settings_rules(self) -> None:
         # (heading, phrases) for approval, main model and rollback, per language.
         expected = {
