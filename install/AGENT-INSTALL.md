@@ -196,8 +196,8 @@ pilotfish_canonical_path() {
     fi
     CANON_DIR=${CANON_CUR%/*}
     CANON_DIR=${CANON_DIR:-/}
-    CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR")
-    CANON_LINK=$(readlink "$CANON_CUR")
+    CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR") || return 1
+    CANON_LINK=$(readlink "$CANON_CUR") || return 1
     case "$CANON_LINK" in
       /*) CANON_CUR=$CANON_LINK ;;
       *) CANON_CUR="$CANON_PHYS/$CANON_LINK" ;;
@@ -205,7 +205,7 @@ pilotfish_canonical_path() {
   done
   CANON_DIR=${CANON_CUR%/*}
   CANON_DIR=${CANON_DIR:-/}
-  CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR")
+  CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR") || return 1
   if [ "$CANON_PHYS" = "/" ]; then
     printf '/%s\n' "${CANON_CUR##*/}"
   else
@@ -227,7 +227,7 @@ pilotfish_check_approved_settings_target() {
       echo "Stop: settings.json is no longer a symlink to $PILOTFISH_APPROVED_SETTINGS_TARGET." >&2
       return 1
     fi
-    ACTUAL_SETTINGS_TARGET=$(pilotfish_canonical_path "$CFG/settings.json")
+    ACTUAL_SETTINGS_TARGET=$(pilotfish_canonical_path "$CFG/settings.json") || return 1
     if [ "$ACTUAL_SETTINGS_TARGET" != "$PILOTFISH_APPROVED_SETTINGS_TARGET" ]; then
       echo "Stop: settings.json resolves to $ACTUAL_SETTINGS_TARGET, not approved target $PILOTFISH_APPROVED_SETTINGS_TARGET." >&2
       return 1

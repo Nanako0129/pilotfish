@@ -132,7 +132,8 @@ pilotfish v1 安裝遷移成 user-scope pilotfish Plugin。
 
 請先解析有效的 Claude configuration root，並執行 read-only preflight。顯示
 解析後的 root、預定的 timestamped backup path，以及將要修改的確切檔案與
-settings，然後只向我要求一次批准。批准後，先建立該 backup，
+settings，然後只向我要求一次批准。若 settings.json 是 symlink，請在該次要求中
+顯示該 link 與其 target。批准後，先建立該 backup，
 並進行 read-back verification。若任何必要的 backup copy 或 verification 失敗，
 請在移除或安裝任何內容之前停止。只有 verified backup 成功後，才能移除 legacy
 pilotfish policy block、未經修改的 pilotfish agent files，以及可歸因於該安裝
@@ -142,7 +143,20 @@ pilotfish@pilotfish 安裝到 user scope，驗證已安裝的 Plugin，最後告
 Claude Code。不要輸出 credentials，也不要在仍有 legacy policy 時安裝 Plugin。
 ```
 
-除非 AI 發現自訂內容或無法確認的 legacy state，否則只需要這一次寫入批准。以下是對應的手動操作。
+除非 AI 發現自訂內容或無法確認的 legacy state，或 `settings.json` 的 target 已變更，否則只需要這一次寫入批准。以下是對應的手動操作。
+
+若 `$CFG/settings.json` 是 symlink（例如由 GNU Stow 建立），請在執行 backup block 前先取得其 target 的批准。若它不是 symlink，請略過以下步驟，並讓 `PILOTFISH_APPROVED_SETTINGS_TARGET` 保持 unset。`CLAUDE.md` 或 `agents/` 若是 symlink，一律會讓 backup 停止。
+
+1. **解析 target。** 依照 [legacy Step 1](./AGENT-INSTALL.md#step-1--preflight-read-only) 第 2 項，沿著整條 link chain 解析到 canonical target。結果是 `realpath` 輸出的完整實體路徑。遇到以下任一情況，請停止：
+   - Link 是 dangling、形成 loop，或最終不是可讀取的 regular file。
+   - Target 不是有效的 JSON。不要輸出其內容。
+   - Uninstall 將修改 settings，但 target 不可寫入。否則 Uninstall 步驟 1 與 2 會先刪除檔案，接著步驟 3 才失敗。
+   - 路徑包含 newline 或其他 control character。
+2. **要求批准。** 在同一次批准中顯示 link 與 target。若 target 位於 `$CFG` 的實體路徑之外，請明確說明。請說明這次修改會變更其他 profile 或機器可能共用的檔案。請說明 backup 是會長期保留的 plain copy，並包含 `env` 中的 secrets。
+3. **把已批准的路徑交給 block。** 在 block 之前，以獨立一行寫入 `PILOTFISH_APPROVED_SETTINGS_TARGET='<已批准的路徑>'`，並在同一次 shell invocation 中執行。不要 export。路徑中的每個 `'` 都要寫成 `'\''`。只能使用使用者為這次遷移批准的確切路徑。絕對不要重新計算。絕對不要沿用先前安裝的值。
+4. **若 block 停止。** 若它回報不同的路徑，請顯示該路徑並重新取得批准。
+
+這個變數只能證明 link 仍解析到該路徑，不能證明使用者已批准。
 
 移除任何內容前，先備份有效設定：
 
@@ -154,6 +168,72 @@ case "$CFG" in
   /*) ;;
   *) echo "Stop: CLAUDE_CONFIG_DIR must be absolute." >&2; exit 1 ;;
 esac
+# Physical path of directory $1, as realpath prints it. Under bash, pwd -P can keep a
+# leading // (cd -P //tmp prints //tmp); drop it only when the single-slash path is
+# the same directory, so a // path that names something else is kept. If the
+# directory can't be entered, print nothing and return non-zero.
+pilotfish_physical_dir() {
+  PHYS_DIR=$(cd -P -- "$1" && pwd -P) || return 1
+  case "$PHYS_DIR" in
+    //*) if [ "$PHYS_DIR" -ef "${PHYS_DIR#/}" ]; then PHYS_DIR=${PHYS_DIR#/}; fi ;;
+  esac
+  printf '%s\n' "$PHYS_DIR"
+}
+
+pilotfish_canonical_path() {
+  CANON_CUR=$1
+  CANON_HOPS=0
+  while [ -L "$CANON_CUR" ]; do
+    CANON_HOPS=$((CANON_HOPS + 1))
+    if [ "$CANON_HOPS" -gt 40 ]; then
+      echo "Stop: symlink loop while resolving $1." >&2
+      exit 1
+    fi
+    CANON_DIR=${CANON_CUR%/*}
+    CANON_DIR=${CANON_DIR:-/}
+    CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR") || return 1
+    CANON_LINK=$(readlink "$CANON_CUR") || return 1
+    case "$CANON_LINK" in
+      /*) CANON_CUR=$CANON_LINK ;;
+      *) CANON_CUR="$CANON_PHYS/$CANON_LINK" ;;
+    esac
+  done
+  CANON_DIR=${CANON_CUR%/*}
+  CANON_DIR=${CANON_DIR:-/}
+  CANON_PHYS=$(pilotfish_physical_dir "$CANON_DIR") || return 1
+  if [ "$CANON_PHYS" = "/" ]; then
+    printf '/%s\n' "${CANON_CUR##*/}"
+  else
+    printf '%s/%s\n' "$CANON_PHYS" "${CANON_CUR##*/}"
+  fi
+}
+
+# A symlinked settings.json is backed up only when it still resolves to the approved target.
+pilotfish_check_settings_link() {
+  if [ -L "$CFG/settings.json" ]; then
+    if [ -z "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
+      echo "Stop: settings.json is a symlink, but PILOTFISH_APPROVED_SETTINGS_TARGET is unset. Get the user's approval for its target first." >&2
+      return 1
+    elif [ ! -f "$CFG/settings.json" ] || [ ! -r "$CFG/settings.json" ]; then
+      echo "Stop: settings.json must resolve to a readable regular file." >&2
+      return 1
+    fi
+    ACTUAL_SETTINGS_TARGET=$(pilotfish_canonical_path "$CFG/settings.json") || return 1
+    if [ "$ACTUAL_SETTINGS_TARGET" != "$PILOTFISH_APPROVED_SETTINGS_TARGET" ]; then
+      echo "Stop: settings.json resolves to $ACTUAL_SETTINGS_TARGET, not approved target $PILOTFISH_APPROVED_SETTINGS_TARGET." >&2
+      return 1
+    fi
+  elif [ -n "${PILOTFISH_APPROVED_SETTINGS_TARGET:-}" ]; then
+    echo "Stop: settings.json is no longer a symlink to $PILOTFISH_APPROVED_SETTINGS_TARGET." >&2
+    return 1
+  fi
+}
+
+if ! pilotfish_check_settings_link; then
+  exit 1
+fi
+SETTINGS_SOURCE=${PILOTFISH_APPROVED_SETTINGS_TARGET:-$CFG/settings.json}
+
 STAMP=$(date +%Y%m%d-%H%M%S)
 BACKUP="$CFG/pilotfish-backups/pilotfish-global-$STAMP"
 BACKUP_TEMP="$CFG/pilotfish-backups/.pilotfish-global-$STAMP.tmp"
@@ -165,7 +245,7 @@ elif [ -e "$BACKUP_TEMP" ] || [ -L "$BACKUP_TEMP" ]; then
   echo "Stop: backup temporary path already exists: $BACKUP_TEMP" >&2
   exit 1
 fi
-mkdir "$BACKUP_TEMP"
+mkdir -m 700 "$BACKUP_TEMP"
 
 pilotfish_backup_fail() {
   PILOTFISH_BACKUP_ERROR=$1
@@ -199,9 +279,11 @@ if [ -e "$CFG/CLAUDE.md" ] || [ -L "$CFG/CLAUDE.md" ]; then
 fi
 
 if [ -e "$CFG/settings.json" ] || [ -L "$CFG/settings.json" ]; then
-  if [ -L "$CFG/settings.json" ] || [ ! -f "$CFG/settings.json" ]; then
-    pilotfish_backup_fail "settings.json must be a regular file."
-  elif ! cp "$CFG/settings.json" "$BACKUP_TEMP/settings.json"; then
+  if ! pilotfish_check_settings_link; then
+    pilotfish_backup_fail "settings.json changed after the first check."
+  elif [ -L "$SETTINGS_SOURCE" ] || [ ! -f "$SETTINGS_SOURCE" ]; then
+    pilotfish_backup_fail "settings.json must be a regular file or an approved symlink to one."
+  elif ! cp "$SETTINGS_SOURCE" "$BACKUP_TEMP/settings.json"; then
     pilotfish_backup_fail "settings.json backup copy failed."
   fi
   if [ -L "$BACKUP_TEMP/settings.json" ] || \
@@ -228,7 +310,9 @@ fi
 if ! mv "$BACKUP_TEMP" "$BACKUP"; then
   pilotfish_backup_fail "backup publication failed."
 fi
-if [ -L "$BACKUP" ] || [ ! -d "$BACKUP" ]; then
+if ! pilotfish_check_settings_link; then
+  pilotfish_published_backup_fail "settings.json changed while it was being backed up."
+elif [ -L "$BACKUP" ] || [ ! -d "$BACKUP" ]; then
   pilotfish_published_backup_fail "published backup must be a directory."
 elif [ "$BACKED_UP_CLAUDE" -eq 1 ] && \
     { [ -L "$BACKUP/CLAUDE.md" ] || [ ! -f "$BACKUP/CLAUDE.md" ] || \
@@ -242,10 +326,16 @@ elif [ "$BACKED_UP_AGENTS" -eq 1 ] && \
     { [ -L "$BACKUP/agents" ] || [ ! -d "$BACKUP/agents" ] || \
       ! diff -r "$CFG/agents" "$BACKUP/agents" >/dev/null 2>&1; }; then
   pilotfish_published_backup_fail "published agents backup verification failed."
+elif ! pilotfish_check_settings_link; then
+  pilotfish_published_backup_fail "settings.json changed during the final verification."
 fi
 ```
 
-只有 backup block 以 `0` 結束時才能繼續。若任何 copy 或 read-back verification 失敗，請在 legacy removal 或 Plugin installation 之前停止，並保持原始 configuration 不變。接著依照 [legacy uninstall procedure](./AGENT-INSTALL.md#uninstall)：只移除相符的 pilotfish agent files、唯一的 `pilotfish:begin/end` block，以及可歸因於該次安裝的 settings values。保留使用者自訂檔案與無關設定。重新執行上方 preflight；只有在輸出 no-legacy diagnostic 後才能繼續。
+只有 backup block 以 `0` 結束時才能繼續。若任何 copy 或 read-back verification 失敗，請在 legacy removal 或 Plugin installation 之前停止，並保持原始 configuration 不變。
+
+若已批准的遷移備份了身為 symlink 的 `$CFG/settings.json`，請在反安裝前多做一次檢查：確認 `$CFG/settings.json` 仍是 symlink（若已被一般檔案取代或移除，請停止）。就在 Uninstall 步驟 1 之前，請再次檢查 link、target、可寫入性與 JSON。若有任何一項與使用者批准的內容不同，請停止並重新詢問。在 Uninstall 步驟 3 中，請修改同一個已批准的 target。
+
+接著依照 [legacy uninstall procedure](./AGENT-INSTALL.md#uninstall)：只移除相符的 pilotfish agent files、唯一的 `pilotfish:begin/end` block，以及可歸因於該次安裝的 settings values。保留使用者自訂檔案與無關設定。重新執行上方 preflight；只有在輸出 no-legacy diagnostic 後才能繼續。
 
 ## 安裝前選擇主模型
 
@@ -259,6 +349,8 @@ User、project 與 local 的 `availableModels` arrays 會合併並去除重複�
 |---|---|
 | Persistent | 將 `"model": "opus"` merge 到目前設定 `model` 的最高優先級 editable scope：local、project 或 user，並保留其他所有 key。若 editable scopes 都沒有設定 `model`，且 managed selection 未阻止 persistent setup，請明確批准在 user `$CFG/settings.json` 建立或 merge `"model": "opus"`。低優先級 user setting 無法覆蓋 project 或 local model selection。Managed non-Opus `model` 仍是 startup default，因此僅設定此選項不足以證明 persistent Opus selection。 |
 | Per session | 不修改 persistent settings，每次啟動 pilotfish session 時明確使用 `claude --model opus`。Model selection 是 generic settings precedence 的已記錄 key-specific exception：`--model` 會在該 session 覆蓋任何 settings file 的 `model` value。它仍受 managed `availableModels` 與 organization model restrictions 限制，因此仍須通過上述 effective-scope checks。請參考[官方 model configuration](https://code.claude.com/docs/en/model-config)與[命令列 override 行為](https://code.claude.com/docs/en/configuration#the-command-line-overrides-your-files-for-one-session)。 |
+
+本節中修改的每個 settings file 都適用同一條規則：不論是 user、project 或 local，也不論修改 `model` 或 `availableModels`。讀取檔案前，先解析 canonical target。若它不是預期的路徑，代表該檔案或 `.claude` 等上層資料夾是 symlink，此時適用本規則的其餘部分。若 target 是 dangling、形成 loop，或不是 regular file，請停止。檔案不存在與 dangling link 不同。若檔案不存在、本身不是 symlink，且其資料夾解析到既有的目錄，請顯示將建立該檔案的實體路徑。取得批准後，在該路徑建立檔案。絕對不要輸出非預期的內容。顯示 link 與 canonical target。若 target 位於 project 或 `$CFG` 之外，請明確說明。接著取得批准。依照 [legacy Step 3.2](./AGENT-INSTALL.md#32-settingsjson--merge-key-by-key) 的安全寫入規則，以 canonical path 就地修改 target。保留 link，絕對不要用新檔案 rename 覆蓋它。修改後，確認 link 與其 raw target 都沒有改變。若 target 不可寫入、已變更，或與其他 profile 共用，請停止並詢問。
 
 只有在 managed `availableModels` 或其他 organization restriction 阻止選擇 Opus，或完成所選設定後 `/status` 仍未確認有效 Opus main 時才停止。不要默默修改 configuration。若使用者保留 non-Opus main model，Plugin 仍可能安裝並載入，但不能宣稱已建立 advertised Opus-main tiering。
 
@@ -346,6 +438,12 @@ claude plugin marketplace remove --scope user pilotfish
 ```
 
 重啟 Claude Code。若要恢復 legacy global installation，只能依照 legacy runbook 還原遷移時建立且已審閱的 backup；絕對不要同時使用兩種安裝方式。該 backup 位於 `$CFG/pilotfish-backups/pilotfish-global-<stamp>/`；在 backup 移到該處之前進行的遷移，則把它留在 `$CFG/backups/pilotfish-global-<stamp>/`（若仍存在）。
+
+若 `$CFG/settings.json` 是 symlink，絕對不要把 backup 中的 `settings.json` 複製覆蓋它，也絕對不要用 rename 覆蓋它。複製會遺失遷移後新增的 key。Rename 會取代該 link。只 merge 回遷移時移除或變更的 key（`model`、`fallbackModel`、`availableModels`）。Backup 是這些 key 的證據，不是替換用的檔案。若 backup 沒有 `model` key，但目前的 settings 有，請顯示目前的值，並詢問要移除或保留。
+
+1. 顯示 link 與其 canonical target。Backup 不會記錄它來自哪個檔案。請使用者確認 link 仍指向遷移時使用的檔案。若不是，或使用者不確定，請停止。顯示每個 key 目前的值與還原後的值。接著取得批准。
+2. 將已批准的 key merge 到 target。對於 `availableModels`，只加入缺少的 entries，絕對不要取代整個 list。
+3. 以上兩個步驟都要遵守[安裝前選擇主模型](#安裝前選擇主模型)中的 symlink 規則：相同的停止條件、相同的安全寫入規則，以及修改後相同的 link 檢查。
 
 從第二個支援 Plugin 的 release 開始，請選擇先前版本 `A.B.C`，其 root `vA.B.C` 與 Plugin `pilotfish--vA.B.C` tags 必須指向同一個已審閱的 pilotfish version。接著從該 immutable root tag 重新安裝：
 

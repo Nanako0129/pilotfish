@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -15,6 +17,7 @@ PLUGIN = ROOT / "plugin"
 HOOK = PLUGIN / "hooks" / "emit-sessionstart.sh"
 INSTALL = ROOT / "install" / "PLUGIN-INSTALL.md"
 INSTALL_ZH = ROOT / "install" / "PLUGIN-INSTALL.zh-TW.md"
+LEGACY_INSTALL = ROOT / "install" / "AGENT-INSTALL.md"
 POLICY = (PLUGIN / "policy" / "sessionstart.txt").read_bytes()
 SENTINEL = "¶".encode()
 MIGRATION_URL = (
@@ -56,6 +59,22 @@ def documented_preflight(path: Path) -> str:
         line[margin:] if line.startswith(" " * margin) else line for line in lines
     )
     return body.rsplit("\npilotfish_plugin_preflight", 1)[0]
+
+
+def documented_migration_backup(path: Path) -> str:
+    blocks = re.findall(
+        r"```bash\n(?P<body>.*?)\n```",
+        path.read_text(encoding="utf-8"),
+        re.DOTALL,
+    )
+    matches = [
+        block
+        for block in blocks
+        if 'BACKUP="$CFG/pilotfish-backups/pilotfish-global-$STAMP"' in block
+    ]
+    if len(matches) != 1:
+        raise AssertionError(f"expected one migration backup block in {path}")
+    return matches[0]
 
 
 def snapshot(root: Path) -> dict[str, tuple[str, int, bytes | str | None]]:
@@ -636,22 +655,8 @@ class PluginHookTests(unittest.TestCase):
                 self.assertFalse(fake_marker.exists())
 
     def test_documented_migration_backup_is_verified_and_fail_closed(self) -> None:
-        def backup_block(path: Path) -> str:
-            blocks = re.findall(
-                r"```bash\n(?P<body>.*?)\n```",
-                path.read_text(encoding="utf-8"),
-                re.DOTALL,
-            )
-            matches = [
-                block
-                for block in blocks
-                if 'BACKUP="$CFG/pilotfish-backups/pilotfish-global-$STAMP"' in block
-            ]
-            self.assertEqual(len(matches), 1)
-            return matches[0]
-
-        script = backup_block(INSTALL)
-        self.assertEqual(script, backup_block(INSTALL_ZH))
+        script = documented_migration_backup(INSTALL)
+        self.assertEqual(script, documented_migration_backup(INSTALL_ZH))
         self.assertNotIn("cp -p", script)
         self.assertNotIn("cp -Rp", script)
         self.assertIn('CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', script)
@@ -813,6 +818,518 @@ class PluginHookTests(unittest.TestCase):
             for relative, content in sources.items():
                 self.assertEqual((config / relative).read_bytes(), content)
 
+    def migration_fixture(
+        self, root: Path, target_name: str = "dot files/settings.json"
+    ) -> tuple[Path, Path, Path]:
+        """Legacy config whose settings.json is still to be created, plus a dotfiles target."""
+        config = root / "real" / "config"
+        (config / "agents").mkdir(parents=True)
+        (config / "agents" / "scout.md").write_bytes(b"agent bytes\n")
+        (config / "CLAUDE.md").write_text(
+            "# user policy\n"
+            "<!-- pilotfish:begin -->\nlegacy policy\n<!-- pilotfish:end -->\n",
+            encoding="utf-8",
+        )
+        target = root / target_name
+        target.parent.mkdir(parents=True)
+        target.write_bytes(
+            b'{"model":"opus","fallbackModel":["sonnet"],"theme":"dark"}\n'
+        )
+        (root / "fake-bin").mkdir()
+        return config, target, config / "settings.json"
+
+    def run_migration_backup(
+        self,
+        root: Path,
+        config: Path,
+        *,
+        approved: str | None = None,
+        prefix: str = "",
+        shell: str = "/bin/sh",
+        config_dir: str | None = None,
+    ) -> subprocess.CompletedProcess[bytes]:
+        env = {
+            "CLAUDE_CONFIG_DIR": str(config) if config_dir is None else config_dir,
+            "HOME": str(root / "home"),
+            "PATH": f"{root / 'fake-bin'}:/usr/bin:/bin",
+        }
+        if approved is not None:
+            env["PILOTFISH_APPROVED_SETTINGS_TARGET"] = approved
+        return subprocess.run(
+            [shell, "-c", prefix + documented_migration_backup(INSTALL)],
+            cwd=root,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+
+    def only_migration_backup(self, config: Path) -> Path:
+        entries = list((config / "pilotfish-backups").iterdir())
+        self.assertEqual(len(entries), 1, entries)
+        self.assertRegex(entries[0].name, r"\Apilotfish-global-\d{8}-\d{6}\Z")
+        return entries[0]
+
+    def test_migration_backup_copies_approved_settings_symlink_target(self) -> None:
+        def absolute(root: Path, target: Path, link: Path) -> None:
+            link.symlink_to(target)
+
+        def relative_chain(root: Path, target: Path, link: Path) -> None:
+            (root / "hop.json").symlink_to("dot files/settings.json")
+            link.symlink_to("../../hop.json")
+
+        cases = (
+            ("absolute", absolute, "dot files/settings.json", False, False),
+            ("relative-two-hop", relative_chain, "dot files/settings.json", False, False),
+            ("config-root-symlink", relative_chain, "dot files/settings.json", True, False),
+            ("documented-quoting", absolute, "user's dot files/settings.json", False, True),
+        )
+        for name, make_link, target_name, link_root, quoted in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root, target_name)
+                make_link(root, target, link)
+                config_root = config
+                if link_root:
+                    config_root = root / "config-link"
+                    config_root.symlink_to("real/config")
+                approved = os.path.realpath(target)
+                before = snapshot(root)
+                if quoted:
+                    # Assigned in the same shell, not exported, as the runbook says.
+                    literal = approved.replace("'", "'\\''")
+                    result = self.run_migration_backup(
+                        root,
+                        config_root,
+                        prefix=f"PILOTFISH_APPROVED_SETTINGS_TARGET='{literal}'\n",
+                    )
+                else:
+                    result = self.run_migration_backup(
+                        root, config_root, approved=approved
+                    )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                saved = self.only_migration_backup(config) / "settings.json"
+                self.assertFalse(saved.is_symlink())
+                self.assertTrue(saved.is_file())
+                self.assertEqual(saved.read_bytes(), target.read_bytes())
+                after = snapshot(root)
+                self.assertEqual({key: after[key] for key in before}, before)
+
+        for shell in ("/bin/sh", "/bin/bash"):
+            if not Path(shell).exists():
+                continue
+            with self.subTest(name="double-leading-slash", shell=shell), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root)
+                link.symlink_to("../../dot files/settings.json")
+                approved = os.path.realpath(target)
+                result = self.run_migration_backup(
+                    root,
+                    config,
+                    approved=approved,
+                    shell=shell,
+                    config_dir="/" + str(config),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                saved = self.only_migration_backup(config) / "settings.json"
+                self.assertFalse(saved.is_symlink())
+                self.assertTrue(saved.is_file())
+                self.assertEqual(saved.read_bytes(), target.read_bytes())
+
+    def test_migration_backup_stops_before_writing_on_unapproved_settings_link(
+        self,
+    ) -> None:
+        regular_error = b"settings.json must resolve to a readable regular file"
+        cases = (
+            ("dangling", "missing.json", "target", regular_error),
+            ("loop", "settings.json", "target", regular_error),
+            ("directory", "../../dot files", "target", regular_error),
+            ("unset", "../../dot files/settings.json", None, b"is unset"),
+            ("other-path", "../../dot files/settings.json", "other", b"not approved target"),
+            ("regular-file", None, "target", b"is no longer a symlink to"),
+        )
+        for name, raw_link, approval, diagnostic in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root)
+                other = root / "other.json"
+                other.write_bytes(target.read_bytes())
+                if raw_link is None:
+                    link.write_bytes(target.read_bytes())
+                else:
+                    link.symlink_to(raw_link)
+                approved = {
+                    None: None,
+                    "target": os.path.realpath(target),
+                    "other": os.path.realpath(other),
+                }[approval]
+                before = snapshot(root)
+                result = self.run_migration_backup(root, config, approved=approved)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertFalse((config / "pilotfish-backups").exists())
+                self.assertEqual(snapshot(root), before)
+
+    def test_migration_backup_stops_when_settings_link_is_swapped(self) -> None:
+        # Same bytes at the new target: only the path check can notice the swap.
+        cases = (
+            ("claude-copy", "cp", "*/CLAUDE.md", True, b"changed after the first check"),
+            ("settings-copy", "cp", "*/settings.json", False, b"backup verification failed"),
+            (
+                "settings-copy-same-bytes",
+                "cp",
+                "*/settings.json",
+                True,
+                b"changed while it was being backed up",
+            ),
+            ("publication", "mv", "*", True, b"changed while it was being backed up"),
+            (
+                "last-comparison",
+                "diff",
+                "*/pilotfish-global-*/agents",
+                True,
+                b"changed during the final verification",
+            ),
+        )
+        for name, utility, source, same_bytes, diagnostic in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config, target, link = self.migration_fixture(root)
+                link.symlink_to(target)
+                other = root / "other.json"
+                other.write_bytes(target.read_bytes() if same_bytes else b"{}\n")
+                sources = (target, other, config / "CLAUDE.md", config / "agents/scout.md")
+                contents = [path.read_bytes() for path in sources]
+                marker = root / "swapped"
+                # Not always in /bin: macOS has diff only in /usr/bin.
+                real = shutil.which(utility, path="/usr/bin:/bin")
+                self.assertIsNotNone(real, utility)
+                fake = root / "fake-bin" / utility
+                fake.write_text(
+                    "#!/bin/sh\n"
+                    f'case "$*" in {source})\n'
+                    f"  /bin/rm -f '{link}' && /bin/ln -s '{other}' '{link}' && : > '{marker}' ;;\n"
+                    "esac\n"
+                    f'exec {real} "$@"\n',
+                    encoding="utf-8",
+                )
+                fake.chmod(0o755)
+                result = self.run_migration_backup(
+                    root, config, approved=os.path.realpath(target)
+                )
+                self.assertTrue(marker.exists(), result.stderr)
+                self.assertEqual(os.readlink(link), str(other))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(list((config / "pilotfish-backups").iterdir()), [])
+                self.assertEqual([path.read_bytes() for path in sources], contents)
+
+    def test_migration_backup_folder_is_private_from_creation(self) -> None:
+        # A 0644 target can rely on a private parent folder; the copy must not lose that.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            target.chmod(0o644)
+            target.parent.chmod(0o700)
+            link.symlink_to(target)
+            log = root / "staging-modes"
+            fake = root / "fake-bin" / "cp"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f"/bin/ls -ld '{config}/pilotfish-backups/'.pilotfish-global-*.tmp >> '{log}'\n"
+                'exec /bin/cp "$@"\n',
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            result = self.run_migration_backup(
+                root, config, approved=os.path.realpath(target), prefix="umask 022\n"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            staging = log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(staging), 3, staging)
+            for line in staging:
+                self.assertTrue(line.startswith("drwx------"), line)
+            backup = self.only_migration_backup(config)
+            self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o700)
+
+    def test_symlinked_settings_migrate_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, target, link = self.migration_fixture(root)
+            link.symlink_to("../../dot files/settings.json")
+            raw_link = os.readlink(link)
+            inode = target.stat().st_ino
+            original = target.read_bytes()
+            approved = os.path.realpath(target)
+            preflight = documented_preflight(INSTALL)
+            legacy = self.run_preflight(preflight, root, config)
+            self.assertEqual(
+                (legacy.returncode, legacy.stderr), (1, PREFLIGHT_LEGACY), legacy.stdout
+            )
+
+            result = self.run_migration_backup(root, config, approved=approved)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            backup = self.only_migration_backup(config)
+
+            # Uninstall steps 1 and 2.
+            self.assertEqual(os.path.realpath(link), approved)
+            self.assertTrue(os.access(approved, os.W_OK))
+            (config / "agents" / "scout.md").unlink()
+            policy = config / "CLAUDE.md"
+            policy.write_text(
+                re.sub(
+                    r"<!-- pilotfish:begin -->.*?<!-- pilotfish:end -->\n",
+                    "",
+                    policy.read_text(encoding="utf-8"),
+                    flags=re.DOTALL,
+                ),
+                encoding="utf-8",
+            )
+            # Uninstall step 3 with the safe write rules of Step 3.2: snapshot, edit a
+            # temporary copy, then copy its bytes into the approved target.
+            work = root / "work"
+            work.mkdir()
+            shutil.copyfile(approved, work / "snapshot.json")
+            self.assertEqual((work / "snapshot.json").read_bytes(), original)
+            merged = json.loads(original)
+            del merged["model"], merged["fallbackModel"]
+            (work / "merged.json").write_text(json.dumps(merged), encoding="utf-8")
+            self.assertEqual(os.path.realpath(link), approved)
+            shutil.copyfile(work / "merged.json", approved)
+
+            clean = self.run_preflight(preflight, root, config)
+            self.assertEqual(
+                (clean.returncode, clean.stdout, clean.stderr),
+                (0, PREFLIGHT_NO_LEGACY, b""),
+            )
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), raw_link)
+            self.assertEqual(target.stat().st_ino, inode)
+            self.assertEqual(json.loads(link.read_bytes()), {"theme": "dark"})
+            self.assertEqual(policy.read_text(encoding="utf-8"), "# user policy\n")
+            self.assertEqual((backup / "settings.json").read_bytes(), original)
+
+    def test_migration_canonical_path_helper_matches_legacy_runbook(self) -> None:
+        for helper in ("pilotfish_physical_dir", "pilotfish_canonical_path"):
+            helpers = {}
+            for path in (LEGACY_INSTALL, INSTALL, INSTALL_ZH):
+                found = re.findall(
+                    rf"^{helper}\(\) \{{\n.*?^\}}\n",
+                    path.read_text(encoding="utf-8"),
+                    re.DOTALL | re.MULTILINE,
+                )
+                self.assertEqual(len(found), 1, f"{path.name}: {helper}")
+                helpers[path.name] = found[0]
+            self.assertEqual(len(set(helpers.values())), 1, helper)
+
+        # Even inside `if ! ...` (where POSIX disables `set -e`), a failed directory
+        # lookup or failed `readlink` must return non-zero and print nothing instead
+        # of synthesizing `/<basename>`.
+        text = INSTALL.read_text(encoding="utf-8")
+        phys = re.search(
+            r"^pilotfish_physical_dir\(\) \{\n.*?^\}\n", text, re.DOTALL | re.MULTILINE
+        )
+        canon = re.search(
+            r"^pilotfish_canonical_path\(\) \{\n.*?^\}\n", text, re.DOTALL | re.MULTILINE
+        )
+        self.assertIsNotNone(phys)
+        self.assertIsNotNone(canon)
+        helper_src = "set -eu\n" + phys.group(0) + "\n" + canon.group(0) + "\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            missing_dir_target = root / "no-such-dir" / "settings.json"
+            probe_missing = subprocess.run(
+                [
+                    "/bin/sh",
+                    "-c",
+                    helper_src
+                    + f'if ! out=$(pilotfish_canonical_path "{missing_dir_target}"); then\n'
+                    + '  printf "FAILED:%s\\n" "$out"\n'
+                    + "else\n"
+                    + '  printf "PASSED:%s\\n" "$out"\n'
+                    + "fi\n",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(probe_missing.returncode, 0, probe_missing.stderr)
+            self.assertEqual(probe_missing.stdout, b"FAILED:\n")
+
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            fake_readlink = fake_bin / "readlink"
+            fake_readlink.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fake_readlink.chmod(0o755)
+            link = root / "settings.json"
+            target = root / "real.json"
+            target.write_bytes(b"{}\n")
+            link.symlink_to(target)
+            probe_readlink = subprocess.run(
+                [
+                    "/bin/sh",
+                    "-c",
+                    helper_src
+                    + f'if ! out=$(pilotfish_canonical_path "{link}"); then\n'
+                    + '  printf "FAILED:%s\\n" "$out"\n'
+                    + "else\n"
+                    + '  printf "PASSED:%s\\n" "$out"\n'
+                    + "fi\n",
+                ],
+                env={"PATH": f"{fake_bin}:/usr/bin:/bin"},
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(probe_readlink.returncode, 0, probe_readlink.stderr)
+            self.assertEqual(probe_readlink.stdout, b"FAILED:\n")
+
+    def test_runbooks_document_symlinked_settings_rules(self) -> None:
+        # (heading, phrases) for approval, main model and rollback, per language.
+        expected = {
+            INSTALL: (
+                (
+                    "## Migrate from global v1",
+                    (
+                        "show the link and its target in that request",
+                        "or the `settings.json` target changed",
+                        "fully physical path that `realpath` prints",
+                        "dangling, loops, or does not end at a readable regular file",
+                        "the target is not writable",
+                        "not valid JSON. Do not print its contents",
+                        "in the same single approval",
+                        "outside the physical path of `$CFG`",
+                        "other profiles or machines may share",
+                        "secrets under `env`",
+                        "PILOTFISH_APPROVED_SETTINGS_TARGET='<approved path>'",
+                        "in the same shell invocation",
+                        "Do not export it",
+                        "Never recompute it",
+                        "Never reuse a value from an earlier install",
+                        "Write each `'` in the path as `'\\''`",
+                        "newline or another control character",
+                        "reports a different path, show that path and get a new approval",
+                        "It does not prove that the user approved it",
+                        "Right before Uninstall step 1, check the link, the target, "
+                        "writability, and JSON again",
+                        "In Uninstall step 3, edit that same approved target",
+                    ),
+                ),
+                (
+                    "## Choose the main model before installation",
+                    (
+                        "every settings file you edit in this section",
+                        "user, project, or local",
+                        "a parent folder such as `.claude` is a symlink",
+                        "Resolve the canonical target before you read the file",
+                        "dangling, loops, or is not a regular file",
+                        "A missing file is different from a dangling link",
+                        "is not itself a symlink, and its folder resolves to an existing directory",
+                        "show the physical path where the file will be created",
+                        "Get approval, then create the file at that path",
+                        "Never print unexpected contents",
+                        "outside the project or `$CFG`",
+                        "get approval",
+                        "AGENT-INSTALL.md#32-settingsjson--merge-key-by-key",
+                        "never rename a new file over it",
+                        "confirm that the link and its raw target are unchanged",
+                        "not writable, changed, or is shared with another profile",
+                    ),
+                ),
+                (
+                    "## Manual rollback",
+                    (
+                        "never copy the backed-up `settings.json` over it",
+                        "never rename a file over it",
+                        "evidence for those keys, not a replacement file",
+                        "If the backup has no `model` key but the current settings do, "
+                        "show the current value and ask whether to remove it or keep it",
+                        "The backup does not record which file it came from",
+                        "confirm that the link still points to the file used in the migration",
+                        "If it does not, or the user is not sure, stop",
+                        "the current and the restored value of each key",
+                        "`model`, `fallbackModel`, `availableModels`",
+                        "add missing entries and never replace the list",
+                        "(#choose-the-main-model-before-installation)",
+                    ),
+                ),
+            ),
+            INSTALL_ZH: (
+                (
+                    "## 從 global v1 遷移",
+                    (
+                        "顯示該 link 與其 target",
+                        "或 `settings.json` 的 target 已變更",
+                        "`realpath` 輸出的完整實體路徑",
+                        "dangling、形成 loop，或最終不是可讀取的 regular file",
+                        "target 不可寫入",
+                        "不是有效的 JSON。不要輸出其內容",
+                        "同一次批准中",
+                        "位於 `$CFG` 的實體路徑之外",
+                        "其他 profile 或機器可能共用",
+                        "`env` 中的 secrets",
+                        "PILOTFISH_APPROVED_SETTINGS_TARGET='<已批准的路徑>'",
+                        "同一次 shell invocation",
+                        "不要 export",
+                        "絕對不要重新計算",
+                        "絕對不要沿用先前安裝的值",
+                        "路徑中的每個 `'` 都要寫成 `'\\''`",
+                        "newline 或其他 control character",
+                        "回報不同的路徑，請顯示該路徑並重新取得批准",
+                        "不能證明使用者已批准",
+                        "就在 Uninstall 步驟 1 之前，請再次檢查 link、target、可寫入性與 JSON",
+                        "在 Uninstall 步驟 3 中，請修改同一個已批准的 target",
+                    ),
+                ),
+                (
+                    "## 安裝前選擇主模型",
+                    (
+                        "本節中修改的每個 settings file",
+                        "user、project 或 local",
+                        "`.claude` 等上層資料夾是 symlink",
+                        "讀取檔案前，先解析 canonical target",
+                        "dangling、形成 loop，或不是 regular file",
+                        "檔案不存在與 dangling link 不同",
+                        "本身不是 symlink，且其資料夾解析到既有的目錄",
+                        "顯示將建立該檔案的實體路徑",
+                        "取得批准後，在該路徑建立檔案",
+                        "絕對不要輸出非預期的內容",
+                        "位於 project 或 `$CFG` 之外",
+                        "取得批准",
+                        "AGENT-INSTALL.md#32-settingsjson--merge-key-by-key",
+                        "絕對不要用新檔案 rename 覆蓋它",
+                        "確認 link 與其 raw target 都沒有改變",
+                        "不可寫入、已變更，或與其他 profile 共用",
+                    ),
+                ),
+                (
+                    "## 手動 rollback",
+                    (
+                        "絕對不要把 backup 中的 `settings.json` 複製覆蓋它",
+                        "絕對不要用 rename 覆蓋它",
+                        "是這些 key 的證據，不是替換用的檔案",
+                        "若 backup 沒有 `model` key，但目前的 settings 有，"
+                        "請顯示目前的值，並詢問要移除或保留",
+                        "Backup 不會記錄它來自哪個檔案",
+                        "確認 link 仍指向遷移時使用的檔案",
+                        "若不是，或使用者不確定，請停止",
+                        "每個 key 目前的值與還原後的值",
+                        "`model`、`fallbackModel`、`availableModels`",
+                        "只加入缺少的 entries，絕對不要取代整個 list",
+                        "(#安裝前選擇主模型)",
+                    ),
+                ),
+            ),
+        }
+        for path, sections in expected.items():
+            document = path.read_text(encoding="utf-8")
+            for heading, phrases in sections:
+                self.assertEqual(document.count(f"\n{heading}\n"), 1)
+                section = document.split(f"\n{heading}\n", 1)[1].split("\n## ", 1)[0]
+                section = " ".join(section.split())
+                for phrase in phrases:
+                    with self.subTest(runbook=path.name, heading=heading, phrase=phrase):
+                        self.assertIn(phrase, section)
 
     def test_runbooks_keep_backups_out_of_claude_code_backups_folder(self) -> None:
         activation = (ROOT / "install" / "ACTIVATION-INSTALL.md").read_text(encoding="utf-8")
